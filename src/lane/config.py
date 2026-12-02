@@ -51,7 +51,9 @@ LANE_FILL_COLOR = (0, 200, 0)  # BGR
 LANE_ALPHA = 0.35  # boyamanın saydamlığı
 LEFT_LINE_COLOR = (0, 0, 255)  # BGR kırmızı
 RIGHT_LINE_COLOR = (255, 0, 0)  # BGR mavi
-LINE_THICKNESS = 12
+LINE_ALPHA = 0.8  # şerit çizgilerinin saydamlığı
+LINE_THICKNESS = 12  # kuş bakışında piksel
+SHOW_STATUS = True  # sonuç karesinin sol üstüne şeridin nasıl bulunduğunu yaz
 WINDOW_COLOR = (0, 255, 0)  # kuş bakışı çiziminde kayan pencereler (BGR yeşil)
 FIT_CURVE_COLOR = (0, 255, 255)  # kuş bakışı çiziminde uydurulan eğriler (BGR sarı)
 

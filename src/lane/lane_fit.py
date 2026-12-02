@@ -6,18 +6,30 @@ Sözleşme
     Çıktı : LaneFit — sol ve sağ şerit katsayıları (x = a·y² + b·y + c, y piksel satırı),
             geçerlilik bayrağı ve hangi yöntemle bulunduğu.
 
+    LaneTracker().update(binary_warped) -> LaneFit
+    Videoda kareden kareye kullanılır: önceki sonuca göre arar, son SMOOTH_FRAMES
+    geçerli karenin ortalamasını verir, hatalı kareyi ayıklar.
+
 Yöntem
-    1. Görüntünün alt yarısının sütun histogramındaki iki tepe şeritlerin tabanını verir.
-    2. Tabandan yukarı N_WINDOWS pencere kaydırılır; pencere yeterince piksel bulursa
+    1. Önceki karede şerit varsa yalnızca önceki eğrilerin ±PRIOR_MARGIN çevresine bakılır
+       ("onceki"); tutmazsa ya da önceki yoksa kayan pencereyle baştan aranır ("pencere").
+    2. Kayan pencere: alt yarının sütun histogramındaki iki tepe şeritlerin tabanını verir.
+       Tabandan yukarı N_WINDOWS pencere kaydırılır; pencere yeterince piksel bulursa
        ortası piksellerin ortalamasına taşınır, bulamazsa son yönünde ilerler
        (kesikli çizgide boşluğu atlar, virajda şeridi kaçırmaz).
     3. Her şeridin piksellerine np.polyfit ile 2. derece polinom uydurulur.
+    4. Hatalı kare kontrolü: iki şerit arasındaki genişlik her yükseklikte beklenen
+       LANE_WIDTH'ten en çok LANE_WIDTH_TOLERANCE kadar sapabilir (paralellik de böylece
+       denetlenir). Takipçi ayrıca önceki karelere göre ani sıçramayı (MAX_JUMP) reddeder.
+    5. Hatalı karede son iyi sonuç kullanılır ("takip"); MAX_LOST_FRAMES ardışık hatalı
+       kareden sonra şerit kayıp sayılır ("yok") ve baştan aranır.
 
 Tek kare denemesi:
     python -m lane.lane_fit   # yapay kuş bakışı görüntü → outputs/deneme/seritler.png
 """
 
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -95,21 +107,103 @@ def fit_polynomial(xs, ys):
     return np.polyfit(ys, xs, 2)
 
 
-def fit_lanes(binary_warped, prev=None):
-    pixels = sliding_window_pixels(binary_warped)
+def prior_pixels(binary_warped, prev):
+    """Önceki karenin eğrilerinin ±PRIOR_MARGIN çevresindeki pikseller."""
+    margin = config.PRIOR_MARGIN * binary_warped.shape[1]
+    nonzeroy, nonzerox = binary_warped.nonzero()
+    sides = []
+    for coeffs in (prev.left, prev.right):
+        near = np.abs(nonzerox - np.polyval(coeffs, nonzeroy)) < margin
+        sides.append((nonzerox[near], nonzeroy[near]))
+    return LanePixels(left=sides[0], right=sides[1], windows=[])
+
+
+def check_lanes(left, right, shape):
+    """İki şerit makul mü? Sorun yoksa boş metin, varsa nedeni."""
+    h, w = shape
+    ys = np.linspace(0, h - 1, 5)
+    widths = np.polyval(right, ys) - np.polyval(left, ys)
+    expected = config.LANE_WIDTH * w
+    if (np.abs(widths - expected) > config.LANE_WIDTH_TOLERANCE * expected).any():
+        return (f"şerit genişliği {widths.min():.0f}–{widths.max():.0f} px, "
+                f"beklenen {expected:.0f} px")
+    return ""
+
+
+def _fit_pixels(pixels, method, shape):
     left = fit_polynomial(*pixels.left)
     right = fit_polynomial(*pixels.right)
     missing = [name for name, c in (("sol", left), ("sağ", right)) if c is None]
+    reason = " ve ".join(missing) + " şerit bulunamadı" if missing else check_lanes(left, right, shape)
     return LaneFit(
         left=left,
         right=right,
-        valid=not missing,
-        method="yok" if missing else "pencere",
-        reason=" ve ".join(missing) + " şerit bulunamadı" if missing else "",
+        valid=not reason,
+        method="yok" if reason else method,
+        reason=reason,
         left_px=pixels.left,
         right_px=pixels.right,
         windows=pixels.windows,
     )
+
+
+def fit_lanes(binary_warped, prev=None):
+    shape = binary_warped.shape
+    if prev is not None and prev.left is not None and prev.right is not None:
+        fit = _fit_pixels(prior_pixels(binary_warped, prev), "onceki", shape)
+        if fit.valid:
+            return fit
+    return _fit_pixels(sliding_window_pixels(binary_warped), "pencere", shape)
+
+
+class LaneTracker:
+    """Kareden kareye şerit takibi: önceki sonuca göre arama, yumuşatma, hatalı kare."""
+
+    def __init__(self):
+        self._history = deque(maxlen=config.SMOOTH_FRAMES)  # (sol, sağ) katsayı çiftleri
+        self._lost = 0
+
+    def reset(self):
+        self._history.clear()
+        self._lost = 0
+
+    @property
+    def best(self):
+        """Son geçerli karelerin ortalaması; geçmiş boşsa None."""
+        if not self._history:
+            return None
+        left, right = np.mean(self._history, axis=0)
+        return LaneFit(left=left, right=right, valid=True, method="takip")
+
+    def _jump_reason(self, fit, best, w):
+        limit = config.MAX_JUMP * w
+        y = fit.left_px[1].max(initial=0)  # en alttaki piksel satırı
+        for name, new, old in (("sol", fit.left, best.left), ("sağ", fit.right, best.right)):
+            jump = abs(np.polyval(new, y) - np.polyval(old, y))
+            if jump > limit:
+                return f"{name} şeritte ani sıçrama ({jump:.0f} px)"
+        return ""
+
+    def update(self, binary_warped):
+        w = binary_warped.shape[1]
+        best = self.best
+        fit = fit_lanes(binary_warped, prev=best)
+        if fit.valid and best is not None:
+            reason = self._jump_reason(fit, best, w)
+            if reason:
+                fit = replace(fit, valid=False, method="yok", reason=reason)
+
+        if fit.valid:
+            self._history.append((fit.left, fit.right))
+            self._lost = 0
+            smooth = self.best
+            return replace(fit, left=smooth.left, right=smooth.right)
+
+        self._lost += 1
+        if best is None or self._lost >= config.MAX_LOST_FRAMES:
+            self.reset()
+            return fit
+        return replace(fit, left=best.left, right=best.right, valid=True, method="takip")
 
 
 def curve_points(coeffs, height, step=4):
