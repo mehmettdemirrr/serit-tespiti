@@ -46,6 +46,27 @@ python -m lane.video_io kesit data/yol.mp4 data/viraj.mp4 --bas 12 --son 20
 python -m lane.video_io kareler data/viraj.mp4 outputs/kareler --adim 10
 ```
 
+Sonuç, 8 panelli ara çıktı ve karşılaştırma videoları tek komutla (`outputs/yol/`);
+her 10. karenin paneli ve boş bir `etiketler.csv` değerlendirme için `outputs/yol/etiket/`
+altına yazılır:
+
+```powershell
+python -m lane.debug_panel --input data/yol.mp4
+python -m lane.debug_panel --input data/kesit_golge.mp4 --ara-adim 25   # + her 25. karede tüm ara çıktılar
+python -m lane.debug_panel --input data/yol.mp4 --kare 600              # tek karenin paneli
+```
+
+Perspektif noktalarını seçmek ve denetlemek (düz yol karesinde), eşikleri canlı ayarlamak:
+
+```powershell
+python -m lane.perspective sec data/duz_yol_1.jpg
+python -m lane.perspective kontrol data/duz_yol_1.jpg
+python -m lane.threshold ayar data/kesit_golge.mp4 --kare 50
+python -m lane.roi data/yol.mp4 --kare 600
+```
+
+Hangi videoyu kullandığımız ve test kesitleri: `docs/test-videolari.md`.
+
 ## İşlem hattı
 
 | # | Aşama | Modül | Sorumlu |

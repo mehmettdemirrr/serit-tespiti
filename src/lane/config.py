@@ -71,6 +71,12 @@ WINDOW_COLOR = (0, 255, 0)  # kuş bakışı çiziminde kayan pencereler (BGR ye
 FIT_CURVE_COLOR = (0, 255, 255)  # kuş bakışı çiziminde uydurulan eğriler (BGR sarı)
 
 
+# --- Panel ve karşılaştırma videosu (debug_panel.py — Semih) --------------------------
+PANEL_TILE_WIDTH = 480  # 8 panelin her biri (4×2 düzen → 1920 px genişlik)
+PANEL_COLOR_ONLY = (0, 255, 0)  # BGR: birleşimde yalnız renk eşiğinden gelen pikseller
+PANEL_EDGE_ONLY = (255, 128, 0)  # BGR: birleşimde yalnız kenardan gelen pikseller
+COMPARE_WIDTH = 1920  # karşılaştırma videosunun toplam genişliği (giriş + sonuç)
+
 def to_pixels(points, size):
     """Oran olarak verilen noktaları piksele çevirir.
 
