@@ -14,11 +14,21 @@ import numpy as np
 VIDEO_CODEC = "mp4v"  # .mp4 çıktısı için FourCC
 
 # --- Eşikleme (threshold.py — Semih) -----------------------------------------------
+# Yöntem threshold.py'nin başında. Canlı ayar: python -m lane.threshold ayar <video> --kare N
 BLUR_KERNEL = 5  # Gauss bulanıklığı çekirdek boyu (tek sayı)
-WHITE_L_MIN = 200  # HLS L kanalı: bunun üstü beyaz çizgi
-YELLOW_B_MIN = 155  # LAB b kanalı: bunun üstü sarı çizgi
+LINE_KERNEL_WIDTH = 0.08  # en geniş çizgi kesiti (kare genişliğinin oranı); top-hat ve
+#                           çift kenar araması bu genişlikte yapılır
+WHITE_L_MIN = 100  # HLS L: beyaz çizgi en az bu kadar parlak (gölgede ~100'e iner)
+WHITE_CONTRAST_MIN = 30  # HLS L: çizgi çevresindeki zeminden en az bu kadar parlak
+YELLOW_B_MIN = 145  # LAB b (128 = nötr): sarı çizgi en az bu kadar sarı
+YELLOW_CONTRAST_MIN = 12  # LAB b: çizgi çevresindeki zeminden en az bu kadar sarı
+EDGE_METHOD = "sobel"  # "sobel" ya da "canny"
 SOBEL_KERNEL = 3
-SOBEL_X_THRESH = (40, 255)  # 0–255'e ölçeklenmiş |dI/dx| aralığı
+SOBEL_X_MIN = 20  # |dL/dx|, gri düzey basamağı ölçeğinde (ör. 20 = 20 düzeylik geçiş)
+SOBEL_X_MAX = 255
+SOBEL_DIR_THRESH = (0.0, 1.2)  # radyan, 0 = dikey kenar, π/2 ≈ 1.57 = yatay kenar
+EDGE_REQUIRE_PAIR = True  # karşı kenarı LINE_KERNEL_WIDTH içinde olmayan kenarı at
+CANNY_THRESH = (50, 150)  # EDGE_METHOD = "canny" için alt/üst eşik
 
 # --- ROI (roi.py — Semih) -----------------------------------------------------------
 # Yamuk yol bölgesi; sıra: sol-alt, sol-üst, sağ-üst, sağ-alt
