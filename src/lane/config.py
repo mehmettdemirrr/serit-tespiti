@@ -30,6 +30,7 @@ ROI_VERTICES = ((0.05, 1.00), (0.42, 0.62), (0.58, 0.62), (0.95, 1.00))
 # KABA değerler (1280×720 örnek yol videosuna göre); Semih gerçek videoya göre ayarlayacak.
 PERSPECTIVE_SRC = ((0.457, 0.639), (0.543, 0.639), (0.880, 1.000), (0.159, 1.000))
 PERSPECTIVE_DST = ((0.25, 0.00), (0.75, 0.00), (0.75, 1.00), (0.25, 1.00))
+SRC_DRAW_COLOR = (255, 0, 255)  # BGR mor: yamuğu ve hedef dikdörtgeni çizerken
 
 # --- Şerit modeli (lane_fit.py — Mehmet) --------------------------------------------
 N_WINDOWS = 9  # kayan pencere sayısı
