@@ -26,6 +26,26 @@ Testler:
 pytest
 ```
 
+Gerçek video gelmeden denemek için yapay yol videosu (`outputs/yapay.mp4`):
+
+```powershell
+python -m lane.synthetic
+python main.py --input outputs/yapay.mp4 --output outputs/sonuc.mp4
+```
+
+Tek karede bütün ara çıktılar (`outputs/deneme/`):
+
+```powershell
+python -m lane.pipeline data/yol.mp4 --kare 100
+```
+
+Test kesiti kesmek ve kareleri dışa aktarmak:
+
+```powershell
+python -m lane.video_io kesit data/yol.mp4 data/viraj.mp4 --bas 12 --son 20
+python -m lane.video_io kareler data/viraj.mp4 outputs/kareler --adim 10
+```
+
 ## İşlem hattı
 
 | # | Aşama | Modül | Sorumlu |

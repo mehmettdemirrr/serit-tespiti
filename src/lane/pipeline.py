@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 from tqdm import tqdm
 
-from lane import lane_fit, overlay, roi, threshold, video_io
+from lane import config, lane_fit, overlay, roi, threshold, video_io
 from lane.lane_fit import LaneFit
 from lane.perspective import PerspectiveTransform
 
@@ -48,8 +48,12 @@ class LanePipeline:
     def __init__(self, size):
         self.size = tuple(size)
         self.perspective = PerspectiveTransform(self.size)
-        self._prev_fit = None
+        self.tracker = lane_fit.LaneTracker()
         self._next_index = 0
+
+    def reset(self):
+        """Yeni bir kesite geçerken önceki karelerin etkisini siler."""
+        self.tracker.reset()
 
     def process(self, frame, index=None):
         h, w = frame.shape[:2]
@@ -62,8 +66,10 @@ class LanePipeline:
         parts = threshold.threshold_parts(frame)
         roi_binary = roi.apply_roi(parts.binary)
         warped_binary = self.perspective.warp(roi_binary)
-        fit = lane_fit.fit_lanes(warped_binary, prev=self._prev_fit)
-        self._prev_fit = fit if fit.valid else None
+        fit = self.tracker.update(warped_binary)
+        output = overlay.draw_lane(frame, fit, self.perspective.Minv)
+        if config.SHOW_STATUS:
+            output = overlay.draw_status(output, [f"serit: {fit.method}"])
 
         return FrameResult(
             index=index,
@@ -76,7 +82,7 @@ class LanePipeline:
             warped_binary=warped_binary,
             lane_vis=lane_fit.draw_fit(warped_binary, fit),
             fit=fit,
-            output=overlay.draw_lane(frame, fit, self.perspective.Minv),
+            output=output,
         )
 
 

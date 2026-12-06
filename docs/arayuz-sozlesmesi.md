@@ -42,7 +42,17 @@ kare (BGR) ─► threshold ─► roi ─► perspective.warp ─► lane_fit �
 |------|-----|--------|
 | `left`, `right` | `ndarray[3]` veya `None` | `x = a·y² + b·y + c` katsayıları; `y` kuş bakışındaki piksel satırı |
 | `valid` | `bool` | iki şerit de bulundu ve genişlik/paralellik kontrolünden geçti |
-| `method` | `str` | `"pencere"` (kayan pencere), `"onceki"` (önceki eğrinin çevresi), `"takip"` (önceki karelerden), `"yok"` |
+| `method` | `str` | `"pencere"` (kayan pencere), `"onceki"` (önceki eğrinin çevresi), `"takip"` (bu kare hatalı, önceki karelerin sonucu kullanıldı), `"yok"` |
+| `reason` | `str` | kare neden hatalı sayıldı (ör. `"sağ şerit bulunamadı"`); sorun yoksa boş |
+| `left_px`, `right_px`, `windows` | — | yalnızca çizim için: şeride atanan pikseller ve kayan pencereler |
+
+Videoda `fit_lanes` doğrudan değil, `LaneTracker().update(binary_warped)` üzerinden
+çağrılır: önceki kareye göre arar, son 5 geçerli karenin ortalamasını verir, hatalı
+kareyi ayıklar. Ayarları `config.py`'nin "Kareler arası takip" bölümünde.
+
+**Semih için not:** Hatalı kare kontrolü, kuş bakışında iki şerit arasının
+`PERSPECTIVE_DST` dikdörtgeninin genişliği kadar olmasını bekler. Bu yüzden
+`PERSPECTIVE_SRC` noktaları düz bir yol karesinde şerit çizgilerinin üstüne seçilmeli.
 
 ### `FrameResult`
 
