@@ -32,7 +32,9 @@ CANNY_THRESH = (50, 150)  # EDGE_METHOD = "canny" için alt/üst eşik
 
 # --- ROI (roi.py — Semih) -----------------------------------------------------------
 # Yamuk yol bölgesi; sıra: sol-alt, sol-üst, sağ-üst, sağ-alt
+# Perspektif kaynak yamuğunu (PERSPECTIVE_SRC) kapsamalı; virajlar için yanlara geniş.
 ROI_VERTICES = ((0.05, 1.00), (0.42, 0.62), (0.58, 0.62), (0.95, 1.00))
+ROI_DRAW_COLOR = (0, 255, 255)  # BGR sarı: panelde ROI yamuğu
 
 # --- Perspektif (perspective.py — Semih) --------------------------------------------
 # Kaynak: kameradaki yol yamuğu; hedef: kuş bakışındaki dikdörtgen.
