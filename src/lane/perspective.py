@@ -302,9 +302,10 @@ def _main(argv=None):
         p = sub.add_parser(name, help=text)
         p.add_argument("kaynak", type=Path, help="video ya da resim (düz yol karesi)")
         p.add_argument("--kare", type=int, default=0, help="videodaki kare numarası")
-        p.add_argument("--ust", type=float, default=None,
-                       help="yamuğun üst kenarı (yükseklik oranı); verilmezse config'teki")
         p.add_argument("--cikti", type=Path, default=Path("outputs/perspektif"))
+        if name == "sec":  # kontrol mevcut noktaları kullanır, üst kenar seçilmez
+            p.add_argument("--ust", type=float, default=None,
+                           help="yamuğun üst kenarı (yükseklik oranı); verilmezse config'teki")
     args = parser.parse_args(argv)
 
     if args.komut is None:

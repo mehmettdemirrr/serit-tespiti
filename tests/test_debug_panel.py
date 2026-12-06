@@ -2,6 +2,7 @@
 
 import csv
 
+import cv2
 import numpy as np
 import pytest
 
@@ -25,12 +26,33 @@ def test_panel_dort_sutun_iki_satir(result):
 
 
 def test_panel_sekiz_kutu_ve_basliklar(result):
-    images = debug_panel.panel_images(result)
-    assert len(images) == 8
-    assert images[0][0] == "1 Kare 7"
-    assert images[-1][0].startswith("8 Sonuc: ")
-    for _title, img in images:
-        assert img.shape == (H, W, 3) and img.dtype == np.uint8
+    tiles = debug_panel.panel_tiles(result)
+    tw, th = debug_panel.tile_size(result.frame.shape)
+    assert len(tiles) == 8
+    assert tiles[0][0] == "1 Kare 7"
+    assert tiles[-1][0].startswith("8 Sonuc: ")
+    for _title, img in tiles:
+        assert img.shape == (th, tw, 3) and img.dtype == np.uint8
+
+
+def test_sekizinci_kutunun_basligi_altta_durum_yazisi_kapanmaz(result):
+    tw, th = debug_panel.tile_size(result.frame.shape)
+    panel = debug_panel.make_panel(result)
+    tile8 = panel[th:, 3 * tw:]
+    plain = debug_panel.panel_tiles(result)[7][1]
+    np.testing.assert_array_equal(tile8[:40], plain[:40])  # üst: hattın "serit: ..." yazısı
+    assert not np.array_equal(tile8[-20:], plain[-20:])  # alt: başlık bandı
+    tile1 = panel[:th, :tw]
+    assert not np.array_equal(tile1[:20], debug_panel.panel_tiles(result)[0][1][:20])
+
+
+def test_kucultme_eski_float_yontemiyle_ayni_sonucu_verir():
+    rng = np.random.default_rng(0)
+    img = (rng.random((H, W)) > 0.97).astype(np.uint8) * 255
+    fast = debug_panel.shrink(img, (480, 270)).astype(int)
+    small = cv2.resize(img.astype(np.float32) / 255, (480, 270), interpolation=cv2.INTER_AREA)
+    slow = np.rint(255 * np.sqrt(small)).astype(int)
+    assert np.abs(fast - slow).max() <= 8
 
 
 def test_panel_girdiyi_degistirmez(result):
@@ -113,3 +135,113 @@ def test_komut_satiri_tek_kare_ve_hata(tmp_path, capsys):
     assert (tmp_path / "panel.png").exists()
     assert debug_panel._main(["--input", str(tmp_path / "yok.mp4")]) == 1
     assert "bulunamadı" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [
+    ["--input", "yok.png"],  # olmayan resim
+    ["--input", "yok.mp4", "--kare", "3"],  # olmayan video, tek kare modu
+])
+def test_tek_kare_modunda_hata_mesaji_traceback_degil(tmp_path, capsys, args):
+    args = [str(tmp_path / a) if a.startswith("yok") else a for a in args]
+    assert debug_panel._main(args + ["--cikti", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Hata: ") and "Traceback" not in err
+
+
+def test_tek_kare_modunda_videoda_olmayan_kare(small_video, tmp_path, capsys):
+    assert debug_panel._main(["--input", str(small_video), "--kare", "999",
+                              "--cikti", str(tmp_path)]) == 1
+    assert "kare yok" in capsys.readouterr().err
+
+
+# --- etiketler.csv tekrar çalıştırmada korunur ---------------------------------------
+
+
+def read_rows(path):
+    with open(path, encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f, delimiter=";"))
+
+
+def write_rows(path, rows, fields):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, delimiter=";")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def run_labels(video, out, **kw):
+    kw.setdefault("etiket_adim", 4)
+    return debug_panel.run(video, out, panel=False, compare=False, progress=False, **kw)
+
+
+def test_tekrar_calistirinca_etiket_ve_not_korunur(small_video, tmp_path):
+    out = tmp_path / "c"
+    run_labels(small_video, out)
+    path = out / "etiket" / "etiketler.csv"
+    rows = read_rows(path)
+    rows[1]["etiket"], rows[1]["not"] = "dogru", "gölgede de iyi"
+    rows[2]["etiket"] = "kismen"
+    write_rows(path, rows, list(rows[0]))
+
+    _, outputs = run_labels(small_video, out)
+    again = read_rows(path)
+    assert [r["kare"] for r in again] == ["0", "4", "8"]
+    assert (again[1]["etiket"], again[1]["not"]) == ("dogru", "gölgede de iyi")
+    assert again[2]["etiket"] == "kismen" and again[0]["etiket"] == ""
+    assert outputs.labels.preserved == 2
+    assert any("2 karenin" in m for m in outputs.messages)
+    assert not list(path.parent.glob("*.tmp"))
+
+
+def test_baska_aralik_calistirilinca_disaridaki_satirlar_ve_ek_sutun_kalir(small_video,
+                                                                           tmp_path):
+    out = tmp_path / "c"
+    run_labels(small_video, out)
+    path = out / "etiket" / "etiketler.csv"
+    rows = read_rows(path)
+    for r in rows:
+        r["etiket"], r["kontrol_eden"] = "dogru", "Mehmet"  # Excel'de eklenen sütun
+    write_rows(path, rows, list(rows[0]))
+
+    run_labels(small_video, out, start_s=0.4, end_s=0.9)  # yalnız kare 4–8
+    again = read_rows(path)
+    assert [r["kare"] for r in again] == ["0", "4", "8"]  # 0 bu çalıştırmada yoktu, kaldı
+    assert all(r["etiket"] == "dogru" and r["kontrol_eden"] == "Mehmet" for r in again)
+
+
+def test_okunamayan_tabloya_dokunulmaz(small_video, tmp_path):
+    out = tmp_path / "c"
+    path = out / "etiket" / "etiketler.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text("bu bir etiket tablosu degil\n1,2,3\n", encoding="utf-8")
+    before = path.read_bytes()
+
+    _, outputs = run_labels(small_video, out)
+    assert path.read_bytes() == before
+    assert outputs.labels.target.name == "etiketler_yeni.csv"
+    assert len(read_rows(outputs.labels.target)) == 3
+    assert any("dokunulmadı" in m for m in outputs.messages)
+
+
+def test_tablo_excelde_acikken_yeni_dosyaya_yazilir(small_video, tmp_path, monkeypatch):
+    out = tmp_path / "c"
+    run_labels(small_video, out)
+    path = out / "etiket" / "etiketler.csv"
+    rows = read_rows(path)
+    rows[0]["etiket"] = "hatali"
+    write_rows(path, rows, list(rows[0]))
+    before = path.read_bytes()
+
+    real_replace = debug_panel.os.replace
+
+    def locked(src, dst):  # Windows'ta Excel'in açık tuttuğu dosya
+        if str(dst).endswith("etiketler.csv"):
+            raise PermissionError(13, "Permission denied")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(debug_panel.os, "replace", locked)
+    _, outputs = run_labels(small_video, out)
+    assert path.read_bytes() == before
+    fallback = read_rows(path.with_name("etiketler_yeni.csv"))
+    assert fallback[0]["etiket"] == "hatali"
+    assert any("açık" in m for m in outputs.messages)

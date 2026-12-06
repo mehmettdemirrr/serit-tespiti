@@ -88,3 +88,9 @@ def test_resim_dosyasi_turkce_yoldan_okunur(tmp_path):
     img = synthetic.make_frame((320, 180)).frame
     path = save_image(tmp_path / "düz_yol_şerit.png", img)
     np.testing.assert_array_equal(perspective.load_frame(path), img)
+
+
+def test_ust_secenegi_yalnizca_sec_komutunda(capsys):
+    with pytest.raises(SystemExit):
+        perspective._main(["kontrol", "x.png", "--ust", "0.6"])
+    assert "--ust" in capsys.readouterr().err

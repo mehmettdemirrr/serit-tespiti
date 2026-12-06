@@ -19,7 +19,8 @@ ikisinden de gelenler beyazdır.
         outputs/yol/sonuc.mp4         şerit alanı boyanmış video
         outputs/yol/panel.mp4         8 panelli ara çıktı videosu
         outputs/yol/karsilastirma.mp4 giriş ve sonuç yan yana
-        outputs/yol/etiket/           her 10. karenin paneli + etiketler.csv (değerlendirme)
+        outputs/yol/etiket/           her 10. karenin paneli + etiketler.csv (değerlendirme);
+                                      yeniden çalıştırınca elle yazılan etiket/not korunur
     Seçenekler: --start/--end (saniye), --ara-adim N (her N. karede tüm ara çıktılar PNG),
     --etiket-adim 0 (etiket karelerini kapatır), --cikti <klasör>.
 
@@ -31,6 +32,7 @@ Tek kare:
 
 import argparse
 import csv
+import os
 import sys
 from contextlib import ExitStack
 from functools import lru_cache
@@ -57,6 +59,10 @@ def _perspective(size):
 
 def _even(n):
     return max(2, int(round(n)) // 2 * 2)
+
+
+# Kapsama oranını karekökle parlatan tablo: ince çizgiler küçültmede kaybolmasın
+_SQRT_LUT = np.rint(255 * np.sqrt(np.arange(256) / 255)).astype(np.uint8)
 
 
 def binary_to_bgr(binary):
@@ -92,18 +98,23 @@ def label(img, text, scale=None, bottom=False):
 
 
 def shrink(img, size):
-    """Küçültür; ince çizgiler (1–2 px kenarlar) kaybolmasın diye kapsama oranı karekökle
-    parlatılır. Bir pikseli tamamen kaplayan çizgi aynen kalır, siyah zemin siyah kalır."""
-    small = cv2.resize(img.astype(np.float32) / 255, size, interpolation=cv2.INTER_AREA)
-    return np.rint(255 * np.sqrt(small)).astype(np.uint8)
+    """uint8 görüntüyü küçültür; ince çizgiler (1–2 px kenarlar) kaybolmasın diye kapsama
+    oranı karekökle parlatılır. Bir pikseli tamamen kaplayan çizgi aynen kalır, siyah zemin
+    siyah kalır. Tam çözünürlükte float'a çevrilmez: önce küçültülür, sonra tablo uygulanır."""
+    return cv2.LUT(cv2.resize(img, size, interpolation=cv2.INTER_AREA), _SQRT_LUT)
 
 
-def _tile(img, size, title, thin=False, bottom=False):
-    if thin:
-        resized = shrink(img, size)
-    else:
-        resized = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
-    return label(resized, title, bottom=bottom)
+def shrink_binary(binary, size):
+    """0/1 ikili görüntünün küçültülmüş, parlatılmış tek kanallı hali (0–255)."""
+    return shrink(binary * 255, size)
+
+
+def _resize(img, size):
+    return cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+
+
+def _scaled(points, factor):
+    return np.asarray(points, dtype=np.float32) * factor
 
 
 def tile_size(frame_shape):
@@ -113,36 +124,62 @@ def tile_size(frame_shape):
     return tw, _even(tw * h / w)
 
 
-# İkili görüntü taşıyan kutular: küçültülürken ince çizgiler parlatılır
-THIN_TILES = {1, 2, 3, 4, 6}
+def panel_tiles(result):
+    """8 kutunun (başlık, görüntü) listesi, kutu boyutunda (tile_size).
 
-
-def panel_images(result):
-    """8 kutunun (başlık, görüntü) listesi, tam çözünürlükte."""
+    Her şey önce küçültülür, sonra boyanır ve çizilir; tam çözünürlükte yalnızca
+    küçültme yapılır. Yamuk ve dikdörtgen küçük görüntüye ölçeklenmiş noktalarla çizilir.
+    """
     h, w = result.frame.shape[:2]
+    size = tile_size(result.frame.shape)
+    k = size[0] / w
     pt = _perspective((w, h))
+    roi_pts = _scaled(roi.roi_vertices(result.frame.shape), k)
     fit = result.fit
     edge_name = "Canny" if config.EDGE_METHOD == "canny" else "Sobel x"
     status = fit.method + (f" ({fit.reason})" if fit.reason else "")
 
-    first = draw_quad(roi.draw_roi(result.frame), pt.src, config.SRC_DRAW_COLOR)
+    def outlined(img, points, color):
+        return draw_quad(img, points, color, thickness=2)
+
+    # Kapsama oranları (0–255): küçültme doğrusal olduğu için "yalnız renk" = renk − ikisi
+    color_cov = _resize(result.color_mask * 255, size)
+    edge_cov = _resize(result.edge_mask * 255, size)
+    both_cov = _resize((result.color_mask & result.edge_mask) * 255, size)
+    color = cv2.LUT(color_cov, _SQRT_LUT)
+    edges = cv2.LUT(edge_cov, _SQRT_LUT)
+    combined = np.zeros((size[1], size[0], 3), np.float32)
+    for cov, bgr in ((cv2.subtract(color_cov, both_cov), config.PANEL_COLOR_ONLY),
+                     (cv2.subtract(edge_cov, both_cov), config.PANEL_EDGE_ONLY),
+                     (both_cov, (255, 255, 255))):
+        weight = cv2.LUT(cov, _SQRT_LUT).astype(np.float32)[..., None]
+        combined += weight * (np.array(bgr, np.float32) / 255)
+    combined = np.clip(combined, 0, 255).astype(np.uint8)
+
+    first = outlined(_resize(result.frame, size), roi_pts, config.ROI_DRAW_COLOR)
+    first = outlined(first, _scaled(pt.src, k), config.SRC_DRAW_COLOR)
+    roi_tile = outlined(cv2.cvtColor(shrink_binary(result.roi_binary, size),
+                                     cv2.COLOR_GRAY2BGR), roi_pts, config.ROI_DRAW_COLOR)
+    bird = outlined(_resize(result.warped, size), _scaled(pt.dst, k), config.SRC_DRAW_COLOR)
     return [
         (f"1 Kare {result.index}", first),
-        ("2 Renk esigi (HLS L, LAB b)", binary_to_bgr(result.color_mask)),
-        (f"3 Kenar ({edge_name})", binary_to_bgr(result.edge_mask)),
-        ("4 Birlesim: yesil renk, mavi kenar",
-         combined_to_bgr(result.color_mask, result.edge_mask)),
-        ("5 ROI sonrasi", roi.draw_roi(result.roi_binary)),
-        ("6 Kus bakisi", draw_quad(result.warped, pt.dst, config.SRC_DRAW_COLOR)),
-        ("7 Pencereler + egriler", result.lane_vis),
-        (f"8 Sonuc: {status}", result.output),
+        ("2 Renk esigi (HLS L, LAB b)", cv2.cvtColor(color, cv2.COLOR_GRAY2BGR)),
+        (f"3 Kenar ({edge_name})", cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)),
+        ("4 Birlesim: yesil renk, mavi kenar", combined),
+        ("5 ROI sonrasi", roi_tile),
+        ("6 Kus bakisi", bird),
+        ("7 Pencereler + egriler", _resize(result.lane_vis, size)),
+        (f"8 Sonuc: {status}", _resize(result.output, size)),
     ]
 
 
+# Başlığı alta yazılan kutular: sonuç karesinin sol üstünde hattın durum yazısı var
+BOTTOM_LABEL_TILES = {7}
+
+
 def make_panel(result):
-    size = tile_size(result.frame.shape)
-    tiles = [_tile(img, size, title, thin=i in THIN_TILES)
-             for i, (title, img) in enumerate(panel_images(result))]
+    tiles = [label(img, title, bottom=i in BOTTOM_LABEL_TILES)
+             for i, (title, img) in enumerate(panel_tiles(result))]
     return np.vstack([np.hstack(tiles[:4]), np.hstack(tiles[4:])])
 
 
@@ -151,19 +188,109 @@ def side_by_side(original, output):
     half = config.COMPARE_WIDTH / 2
     size = (_even(half), _even(half * h / w))
     # Etiket altta: sonuç karesinin sol üstünde hattın durum yazısı var
-    left = _tile(original, size, "Giris", bottom=True)
-    right = _tile(output, size, "Sonuc", bottom=True)
+    left = label(_resize(original, size), "Giris", bottom=True)
+    right = label(_resize(output, size), "Sonuc", bottom=True)
     return np.hstack([left, right])
 
 
 # --- Videolar ve ara çıktılar ----------------------------------------------------
 
 
+class LabelTable:
+    """etiket/etiketler.csv: değerlendirme için her N. karenin satırı.
+
+    Hat her çalıştığında tablo yeniden yazılır, ama elle doldurulan sütunlar (etiket, not
+    ve Excel'de sonradan eklenen sütunlar) kare numarasına göre korunur. Bu çalıştırmada
+    işlenmeyen karelerin eski satırları da kalır. Dosya önce geçici bir dosyaya yazılıp
+    sonra yerine konur; yarıda kesilen bir çalıştırma tabloyu bozmaz.
+    Eski tablo okunamazsa (bozuk ya da farklı biçimde kaydedilmiş) ona dokunulmaz, yeni
+    tablo etiketler_yeni.csv'ye yazılır. Eski dosya Excel'de açık olduğu için yerine
+    konamazsa da aynısı yapılır.
+    """
+
+    FIELDS = ["kare", "saniye", "yontem", "gecerli", "neden", "etiket", "not"]
+    MANUAL = ["etiket", "not"]
+    FALLBACK_NAME = "etiketler_yeni.csv"
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.target = self.path
+        self.rows = {}  # bu çalıştırmanın satırları, kare → satır
+        self.old = {}  # dosyadaki eski satırlar, kare → satır
+        self.extra = []  # Excel'de eklenmiş sütunlar
+        self.preserved = 0  # etiketi ya da notu korunan kare sayısı
+        self.messages = []
+        if self.path.exists():
+            try:
+                self.old, self.extra = read_labels(self.path)
+            except ValueError as err:
+                self.target = self.path.with_name(self.FALLBACK_NAME)
+                self.messages.append(
+                    f"Uyarı: {self.path} okunamadı ({err}). Eski dosyaya dokunulmadı, "
+                    f"yeni tablo {self.target.name} dosyasına yazılıyor.")
+
+    @property
+    def fields(self):
+        return self.FIELDS + self.extra
+
+    def add(self, row):
+        kare = int(row["kare"])
+        old = self.old.get(kare, {})
+        for name in self.MANUAL + self.extra:
+            row[name] = old.get(name, "")
+        if any(old.get(name) for name in self.MANUAL + self.extra):
+            self.preserved += 1
+        self.rows[kare] = row
+
+    def save(self):
+        merged = {**self.old, **self.rows}
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.target.with_name(self.target.name + ".tmp")
+        # utf-8-sig: Excel Türkçe karakterleri doğru açsın; ';' Türkçe Excel'in ayırıcısı
+        with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=self.fields, delimiter=";",
+                                    extrasaction="ignore")
+            writer.writeheader()
+            for kare in sorted(merged):
+                writer.writerow(merged[kare])
+        try:
+            os.replace(tmp, self.target)
+        except PermissionError:  # Windows: dosya Excel'de açık
+            fallback = self.target.with_name(self.FALLBACK_NAME)
+            os.replace(tmp, fallback)
+            self.messages.append(
+                f"Uyarı: {self.target} başka bir programda açık olduğu için güncellenemedi; "
+                f"tablo {fallback.name} dosyasına yazıldı.")
+            self.target = fallback
+        if self.preserved:
+            self.messages.append(f"{self.preserved} karenin elle yazılmış etiketi/notu korundu.")
+        return self.target
+
+
+def read_labels(path):
+    """etiketler.csv'yi okur: (kare → satır sözlüğü, ek sütunlar). Okunamazsa ValueError."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    try:
+        delimiter = csv.Sniffer().sniff(text.splitlines()[0], delimiters=";,\t").delimiter
+    except (csv.Error, IndexError):
+        delimiter = ";"
+    reader = csv.DictReader(text.splitlines(), delimiter=delimiter)
+    if not reader.fieldnames or "kare" not in reader.fieldnames:
+        raise ValueError("'kare' sütunu yok")
+    rows = {}
+    for row in reader:
+        try:
+            kare = int(row["kare"])
+        except (TypeError, ValueError):
+            raise ValueError(f"geçersiz kare numarası: {row['kare']!r}") from None
+        rows[kare] = {k: (v or "") for k, v in row.items() if k is not None}
+    extra = [c for c in reader.fieldnames if c and c not in LabelTable.FIELDS]
+    return rows, extra
+
+
 class OutputSet:
     """process_video'nun on_result'ına verilir: panel ve karşılaştırma videolarını yazar,
     istenen karelerde ara çıktıları ve etiket panellerini kaydeder."""
-
-    CSV_FIELDS = ["kare", "saniye", "yontem", "gecerli", "neden", "etiket", "not"]
 
     def __init__(self, out_dir, fps, panel=True, compare=True, ara_adim=0, etiket_adim=10):
         self.out_dir = Path(out_dir)
@@ -171,28 +298,25 @@ class OutputSet:
         self.want_panel, self.want_compare = panel, compare
         self.ara_adim, self.etiket_adim = ara_adim, etiket_adim
         self._stack = ExitStack()
-        self._panel = self._compare = self._csv = None
+        self._panel = self._compare = None
+        self.labels = None
         self.labelled = 0
+        self.messages = []
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
-        self._stack.close()
+        try:
+            if self.labels is not None:
+                self.labels.save()  # yarıda kesilse de işlenen kareler ve eski etiketler kalsın
+                self.messages += self.labels.messages
+        finally:
+            self._stack.close()
 
     def _writer(self, name, img):
         return self._stack.enter_context(
             video_io.VideoWriter(self.out_dir / name, self.fps, img.shape[1::-1]))
-
-    def _csv_writer(self):
-        if self._csv is None:
-            path = self.out_dir / "etiket" / "etiketler.csv"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # utf-8-sig: Excel Türkçe karakterleri doğru açsın
-            f = self._stack.enter_context(open(path, "w", newline="", encoding="utf-8-sig"))
-            self._csv = csv.DictWriter(f, fieldnames=self.CSV_FIELDS, delimiter=";")
-            self._csv.writeheader()
-        return self._csv
 
     def __call__(self, result):
         from lane.pipeline import save_intermediates
@@ -217,10 +341,11 @@ class OutputSet:
                                 else make_panel(result))
         if self.etiket_adim and i % self.etiket_adim == 0:
             video_io.save_image(self.out_dir / "etiket" / f"kare_{i:06d}.png", panel)
-            self._csv_writer().writerow({
+            if self.labels is None:
+                self.labels = LabelTable(self.out_dir / "etiket" / "etiketler.csv")
+            self.labels.add({
                 "kare": i, "saniye": f"{i / self.fps:.2f}", "yontem": result.fit.method,
                 "gecerli": int(result.fit.valid), "neden": result.fit.reason,
-                "etiket": "", "not": "",
             })
             self.labelled += 1
 
@@ -278,7 +403,11 @@ def _main(argv=None):
             from lane.perspective import load_frame
 
             index = args.kare or 0
-            frame = load_frame(args.input, index)
+            try:
+                frame = load_frame(args.input, index)
+            except (OSError, IndexError) as err:  # dosya yok, açılamıyor ya da kare yok
+                print(f"Hata: {err}", file=sys.stderr)
+                return 1
         out = (args.cikti or Path("outputs/deneme")) / "panel.png"
         path, result = _single_frame(frame, index, out)
         print(f"Şerit: {result.fit.method} {result.fit.reason}".rstrip() + f" → {path}")
@@ -289,13 +418,15 @@ def _main(argv=None):
                              panel=not args.panelsiz, compare=not args.karsilastirmasiz,
                              ara_adim=args.ara_adim, etiket_adim=args.etiket_adim,
                              progress=not args.quiet)
-    except (FileNotFoundError, IOError) as err:
+    except OSError as err:
         print(f"Hata: {err}", file=sys.stderr)
         return 1
     print(stats.summary())
-    print(f"Çıktılar: {outputs.out_dir}"
-          + (f" ({outputs.labelled} kare etiketlenmeyi bekliyor: etiket/etiketler.csv)"
-             if outputs.labelled else ""))
+    print(f"Çıktılar: {outputs.out_dir}")
+    if outputs.labels is not None:
+        print(f"Etiket tablosu: {outputs.labels.target} ({outputs.labelled} kare)")
+    for message in outputs.messages:
+        print(message)
     return 0
 
 
