@@ -74,7 +74,7 @@ class LanePipeline:
             roi_binary=roi_binary,
             warped=self.perspective.warp(frame),
             warped_binary=warped_binary,
-            lane_vis=binary_to_bgr(warped_binary),
+            lane_vis=lane_fit.draw_fit(warped_binary, fit),
             fit=fit,
             output=overlay.draw_lane(frame, fit, self.perspective.Minv),
         )
