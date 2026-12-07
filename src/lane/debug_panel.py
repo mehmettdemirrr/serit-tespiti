@@ -203,31 +203,58 @@ class LabelTable:
     ve Excel'de sonradan eklenen sütunlar) kare numarasına göre korunur. Bu çalıştırmada
     işlenmeyen karelerin eski satırları da kalır. Dosya önce geçici bir dosyaya yazılıp
     sonra yerine konur; yarıda kesilen bir çalıştırma tabloyu bozmaz.
-    Eski tablo okunamazsa (bozuk ya da farklı biçimde kaydedilmiş) ona dokunulmaz, yeni
-    tablo etiketler_yeni.csv'ye yazılır. Eski dosya Excel'de açık olduğu için yerine
-    konamazsa da aynısı yapılır.
+
+    Excel: Türkçe Windows'ta "CSV (noktalı virgülle ayrılmış)" kaydı cp1254 kodlamasıyla
+    yazılır; tablo UTF-8 ya da cp1254 olarak okunur (read_labels).
+
+    Yedek tablo (etiketler_yeni.csv): ana tablo okunamazsa ona dokunulmaz, ana tablo
+    Excel'de açık olduğu için yerine konamazsa da yeni tablo buraya yazılır. Yedek varsa
+    her çalıştırmada onun etiketleri de okunur; iki dosya aynı kareye farklı etiket
+    veriyorsa son değiştirilen dosyanınki geçer. Ana tabloya başarıyla yazılınca yedeğin
+    etiketleri ana tabloya taşınmış olur ve yedek etiketler_yeni_tasindi.csv adıyla
+    kenara alınır (silinmez, bir daha okunmaz).
     """
 
     FIELDS = ["kare", "saniye", "yontem", "gecerli", "neden", "etiket", "not"]
     MANUAL = ["etiket", "not"]
     FALLBACK_NAME = "etiketler_yeni.csv"
+    MOVED_NAME = "etiketler_yeni_tasindi.csv"
 
     def __init__(self, path):
         self.path = Path(path)
+        self.fallback = self.path.with_name(self.FALLBACK_NAME)
         self.target = self.path
         self.rows = {}  # bu çalıştırmanın satırları, kare → satır
-        self.old = {}  # dosyadaki eski satırlar, kare → satır
+        self.old = {}  # dosyalardaki eski satırlar, kare → satır
         self.extra = []  # Excel'de eklenmiş sütunlar
         self.preserved = 0  # etiketi ya da notu korunan kare sayısı
         self.messages = []
+        self._fallback_read = False
+
+        sources = []  # (değiştirilme zamanı, satırlar, ek sütunlar)
         if self.path.exists():
             try:
-                self.old, self.extra = read_labels(self.path)
+                sources.append((self.path.stat().st_mtime, *read_labels(self.path)))
             except ValueError as err:
-                self.target = self.path.with_name(self.FALLBACK_NAME)
+                self.target = self.fallback
                 self.messages.append(
                     f"Uyarı: {self.path} okunamadı ({err}). Eski dosyaya dokunulmadı, "
                     f"yeni tablo {self.target.name} dosyasına yazılıyor.")
+        if self.fallback.exists():
+            try:
+                sources.append((self.fallback.stat().st_mtime, *read_labels(self.fallback)))
+                self._fallback_read = True
+            except ValueError as err:
+                raise ValueError(f"{self.fallback} okunamadı ({err}); etiketler kaybolmasın "
+                                 "diye tablo yazılmadı. Dosyayı düzeltin ya da başka bir "
+                                 "yere taşıyın.") from None
+        for _mtime, rows, extra in sorted(sources, key=lambda s: s[0]):  # eskiden yeniye
+            self.extra += [c for c in extra if c not in self.extra]
+            for kare, row in rows.items():
+                merged = self.old.setdefault(kare, dict(row))
+                for name in self.MANUAL + extra:
+                    if row.get(name):  # yeni dosyadaki dolu değer eskisinin yerine geçer
+                        merged[name] = row[name]
 
     @property
     def fields(self):
@@ -242,10 +269,8 @@ class LabelTable:
             self.preserved += 1
         self.rows[kare] = row
 
-    def save(self):
-        merged = {**self.old, **self.rows}
-        self.target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.target.with_name(self.target.name + ".tmp")
+    def _write(self, path, merged):
+        tmp = path.with_name(path.name + ".tmp")
         # utf-8-sig: Excel Türkçe karakterleri doğru açsın; ';' Türkçe Excel'in ayırıcısı
         with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, fieldnames=self.fields, delimiter=";",
@@ -254,31 +279,67 @@ class LabelTable:
             for kare in sorted(merged):
                 writer.writerow(merged[kare])
         try:
-            os.replace(tmp, self.target)
+            os.replace(tmp, path)
+        except PermissionError:
+            os.remove(tmp)
+            raise
+
+    def save(self):
+        merged = {**self.old, **self.rows}
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._write(self.target, merged)
         except PermissionError:  # Windows: dosya Excel'de açık
-            fallback = self.target.with_name(self.FALLBACK_NAME)
-            os.replace(tmp, fallback)
+            if self.target == self.fallback:
+                raise
             self.messages.append(
                 f"Uyarı: {self.target} başka bir programda açık olduğu için güncellenemedi; "
-                f"tablo {fallback.name} dosyasına yazıldı.")
-            self.target = fallback
+                f"tablo {self.FALLBACK_NAME} dosyasına yazıldı.")
+            self.target = self.fallback
+            self._write(self.target, merged)
+        if self.target == self.path and self._fallback_read:
+            moved = self.path.with_name(self.MOVED_NAME)
+            os.replace(self.fallback, moved)
+            self.messages.append(
+                f"{self.FALLBACK_NAME} içindeki etiketler {self.path.name} dosyasına taşındı; "
+                f"yedek {moved.name} adıyla kenara alındı. Bundan sonra {self.path.name} "
+                "dosyasını kullanın.")
         if self.preserved:
             self.messages.append(f"{self.preserved} karenin elle yazılmış etiketi/notu korundu.")
         return self.target
 
 
+# Excel'in Türkçe Windows'ta CSV kaydettiği kodlama UTF-8 değil cp1254'tür
+LABEL_ENCODINGS = ("utf-8-sig", "cp1254")
+
+
 def read_labels(path):
-    """etiketler.csv'yi okur: (kare → satır sözlüğü, ek sütunlar). Okunamazsa ValueError."""
-    text = Path(path).read_text(encoding="utf-8-sig")
+    """etiketler.csv'yi okur: (kare → satır sözlüğü, ek sütunlar). Okunamazsa ValueError.
+
+    Önce UTF-8 (hattın yazdığı), olmazsa cp1254 (Türkçe Excel'in kaydettiği) denenir;
+    ayırıcı ';', ',' ya da sekme olabilir.
+    """
+    data = Path(path).read_bytes()
+    for encoding in LABEL_ENCODINGS:
+        try:
+            text = data.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise ValueError("kodlama UTF-8 ya da cp1254 değil")
+    lines = text.splitlines()
     try:
-        delimiter = csv.Sniffer().sniff(text.splitlines()[0], delimiters=";,\t").delimiter
+        delimiter = csv.Sniffer().sniff(lines[0], delimiters=";,\t").delimiter
     except (csv.Error, IndexError):
         delimiter = ";"
-    reader = csv.DictReader(text.splitlines(), delimiter=delimiter)
+    reader = csv.DictReader(lines, delimiter=delimiter)
     if not reader.fieldnames or "kare" not in reader.fieldnames:
         raise ValueError("'kare' sütunu yok")
     rows = {}
     for row in reader:
+        if not any((v or "").strip() for k, v in row.items() if k is not None):
+            continue  # Excel'in sona eklediği boş satırlar
         try:
             kare = int(row["kare"])
         except (TypeError, ValueError):
@@ -299,16 +360,18 @@ class OutputSet:
         self.ara_adim, self.etiket_adim = ara_adim, etiket_adim
         self._stack = ExitStack()
         self._panel = self._compare = None
-        self.labels = None
         self.labelled = 0
         self.messages = []
+        # Tablo işleme başlamadan okunur: okunamayan bir yedek varsa hata hemen çıksın
+        self.labels = (LabelTable(self.out_dir / "etiket" / "etiketler.csv")
+                       if etiket_adim else None)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
         try:
-            if self.labels is not None:
+            if self.labels is not None and self.labelled:
                 self.labels.save()  # yarıda kesilse de işlenen kareler ve eski etiketler kalsın
                 self.messages += self.labels.messages
         finally:
@@ -341,8 +404,6 @@ class OutputSet:
                                 else make_panel(result))
         if self.etiket_adim and i % self.etiket_adim == 0:
             video_io.save_image(self.out_dir / "etiket" / f"kare_{i:06d}.png", panel)
-            if self.labels is None:
-                self.labels = LabelTable(self.out_dir / "etiket" / "etiketler.csv")
             self.labels.add({
                 "kare": i, "saniye": f"{i / self.fps:.2f}", "yontem": result.fit.method,
                 "gecerli": int(result.fit.valid), "neden": result.fit.reason,
@@ -418,12 +479,12 @@ def _main(argv=None):
                              panel=not args.panelsiz, compare=not args.karsilastirmasiz,
                              ara_adim=args.ara_adim, etiket_adim=args.etiket_adim,
                              progress=not args.quiet)
-    except OSError as err:
+    except (OSError, ValueError) as err:  # dosya yok/açılamıyor, etiket tablosu okunamıyor
         print(f"Hata: {err}", file=sys.stderr)
         return 1
     print(stats.summary())
     print(f"Çıktılar: {outputs.out_dir}")
-    if outputs.labels is not None:
+    if outputs.labels is not None and outputs.labelled:
         print(f"Etiket tablosu: {outputs.labels.target} ({outputs.labelled} kare)")
     for message in outputs.messages:
         print(message)

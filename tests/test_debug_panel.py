@@ -1,6 +1,7 @@
 """debug_panel.py — Semih: 8 panelli görünüm, karşılaştırma videosu, ara çıktılar."""
 
 import csv
+import os
 
 import cv2
 import numpy as np
@@ -245,3 +246,116 @@ def test_tablo_excelde_acikken_yeni_dosyaya_yazilir(small_video, tmp_path, monke
     fallback = read_rows(path.with_name("etiketler_yeni.csv"))
     assert fallback[0]["etiket"] == "hatali"
     assert any("açık" in m for m in outputs.messages)
+
+
+# --- Excel'de kaydedilen tablo (Türkçe Windows: cp1254, ';') -------------------------
+
+
+def excel_save(path, rows, fields):
+    """Türkçe Excel'in "CSV (noktalı virgülle ayrılmış)" kaydı: cp1254, ';', CRLF, BOM yok,
+    sonda boş satırlar."""
+    with open(path, "w", newline="", encoding="cp1254") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, delimiter=";", lineterminator="\r\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        f.write(";" * (len(fields) - 1) + "\r\n")
+
+
+def test_excelde_cp1254_kaydedilen_tablo_okunur_ve_etiketler_korunur(small_video, tmp_path):
+    out = tmp_path / "c"
+    run_labels(small_video, out)
+    path = out / "etiket" / "etiketler.csv"
+    rows = read_rows(path)
+    rows[1]["etiket"], rows[1]["not"] = "kısmen", "gölgede şerit kayıyor, ağaç altı"
+    excel_save(path, rows, list(rows[0]))
+    with pytest.raises(UnicodeDecodeError):
+        path.read_text(encoding="utf-8")  # gerçekten UTF-8 değil
+
+    _, outputs = run_labels(small_video, out)
+    again = read_rows(path)  # hat yeniden UTF-8 yazdı
+    assert (again[1]["etiket"], again[1]["not"]) == ("kısmen", "gölgede şerit kayıyor, ağaç altı")
+    assert [r["kare"] for r in again] == ["0", "4", "8"]  # Excel'in boş satırı atıldı
+    assert outputs.labels.target == path
+    assert not path.with_name("etiketler_yeni.csv").exists()
+
+
+def test_yedek_tabloya_girilen_etiketler_sonraki_calistirmada_kalir(small_video, tmp_path):
+    out = tmp_path / "c"
+    path = out / "etiket" / "etiketler.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text("bozuk;tablo\n1;2\n", encoding="utf-8")  # okunamayan ana tablo
+    run_labels(small_video, out)
+    fallback = path.with_name("etiketler_yeni.csv")
+    rows = read_rows(fallback)
+    rows[2]["etiket"] = "hatali"
+    excel_save(fallback, rows, list(rows[0]))  # yedeğe Excel'de etiket girildi
+
+    _, outputs = run_labels(small_video, out)
+    assert read_rows(fallback)[2]["etiket"] == "hatali"
+    assert outputs.labels.preserved == 1
+    assert path.read_text(encoding="utf-8").startswith("bozuk")  # ana tabloya dokunulmadı
+
+
+def test_yedekteki_etiketler_ana_tablo_acilinca_ona_tasinir(small_video, tmp_path,
+                                                             monkeypatch):
+    out = tmp_path / "c"
+    run_labels(small_video, out)
+    path = out / "etiket" / "etiketler.csv"
+    rows = read_rows(path)
+    rows[0]["etiket"] = "dogru"
+    excel_save(path, rows, list(rows[0]))
+
+    real_replace = debug_panel.os.replace
+
+    def locked(src, dst):  # ana tablo Excel'de açık
+        if str(dst).endswith(os.sep + "etiketler.csv"):
+            raise PermissionError(13, "Permission denied")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(debug_panel.os, "replace", locked)
+    run_labels(small_video, out)
+    fallback = path.with_name("etiketler_yeni.csv")
+    rows = read_rows(fallback)
+    assert rows[0]["etiket"] == "dogru"  # ana tablodaki etiket yedeğe geçti
+    rows[1]["etiket"] = "kismen"  # Excel açıkken yedeğe yeni etiket girildi
+    excel_save(fallback, rows, list(rows[0]))
+
+    monkeypatch.setattr(debug_panel.os, "replace", real_replace)  # Excel kapandı
+    _, outputs = run_labels(small_video, out)
+    again = read_rows(path)
+    assert [r["etiket"] for r in again] == ["dogru", "kismen", ""]
+    assert not fallback.exists()
+    assert path.with_name("etiketler_yeni_tasindi.csv").exists()
+    assert any("taşındı" in m for m in outputs.messages)
+    assert not list(path.parent.glob("*.tmp"))
+
+
+def test_iki_tablo_ayni_kareye_farkli_etiket_verirse_son_degistirilen_gecer(small_video,
+                                                                           tmp_path):
+    out = tmp_path / "c"
+    run_labels(small_video, out)
+    path = out / "etiket" / "etiketler.csv"
+    fallback = path.with_name("etiketler_yeni.csv")
+    rows = read_rows(path)
+    fields = list(rows[0])
+    rows[0]["etiket"] = "dogru"
+    excel_save(path, rows, fields)
+    rows[0]["etiket"] = "hatali"
+    excel_save(fallback, rows, fields)
+    os.utime(path, (1_700_000_000, 1_700_000_000))  # ana tablo daha eski
+    os.utime(fallback, (1_800_000_000, 1_800_000_000))
+
+    run_labels(small_video, out)
+    assert read_rows(path)[0]["etiket"] == "hatali"
+
+
+def test_yedek_de_okunamazsa_calisma_baslamadan_durur(small_video, tmp_path, capsys):
+    out = tmp_path / "c"
+    path = out / "etiket" / "etiketler.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text("bozuk\n", encoding="utf-8")
+    path.with_name("etiketler_yeni.csv").write_text("bu da bozuk\n", encoding="utf-8")
+    assert debug_panel._main(["--input", str(small_video), "--cikti", str(out),
+                              "--quiet"]) == 1
+    assert "etiketler kaybolmasın" in capsys.readouterr().err
+    assert not (out / "sonuc.mp4").exists()  # hiç kare işlenmedi
