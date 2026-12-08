@@ -110,6 +110,7 @@ def process_video(input_path, output_path, start=0, end=None, on_result=None, pr
     on_result: her FrameResult ile çağrılır (ör. 8 panelli video yazmak için).
     """
     info = video_io.get_video_info(input_path)
+    config.use_video(input_path)  # kamera açısı farklı videolar için kendi perspektif yamuğu
     pipe = LanePipeline(info.size)
     stats = RunStats()
     total = (min(end, info.frame_count) if end else info.frame_count) - start

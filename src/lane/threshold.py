@@ -192,6 +192,7 @@ def tune(source, index=0, step=10):
         value = int(np.clip(getattr(config, name), lo, hi))
         cv2.createTrackbar(name, window, value, hi, lambda _v: None)
         cv2.setTrackbarMin(name, window, lo)
+    config.use_video(source)
     frame = load_frame(source, index)
     is_video = Path(source).suffix.lower() not in {".jpg", ".jpeg", ".png", ".bmp"}
     try:
@@ -234,6 +235,7 @@ def _main(argv=None):
     if args.kaynak:
         from lane.perspective import load_frame
 
+        config.use_video(args.kaynak[0])
         frame = load_frame(Path(args.kaynak[0]), args.kare)
     else:
         from lane import synthetic

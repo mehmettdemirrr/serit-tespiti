@@ -313,6 +313,7 @@ def _main(argv=None):
         print("Yapay kare:\n" + report.summary())
         return
 
+    config.use_video(args.kaynak)
     frame = load_frame(args.kaynak, args.kare)
     src = None
     if args.komut == "sec":
@@ -320,7 +321,13 @@ def _main(argv=None):
         if src is None:
             print("Vazgeçildi.")
             return
-        print("\nconfig.py'ye yapıştırın:\n" + format_config(src) + "\n")
+        stem = Path(args.kaynak).stem
+        profile = next((k for k in config.PERSPECTIVE_BY_VIDEO if stem.startswith(k)), None)
+        if profile:
+            print(f"\nBu videonun kendi yamuğu var: config.py'de PERSPECTIVE_BY_VIDEO[{profile!r}] "
+                  "değerini şununla değiştirin:\n" + repr(src) + "\n")
+        else:
+            print("\nconfig.py'ye yapıştırın:\n" + format_config(src) + "\n")
     report = check_frame(frame, args.cikti, src=src)
     print(report.summary())
     print(f"Görüntüler: {args.cikti}")
