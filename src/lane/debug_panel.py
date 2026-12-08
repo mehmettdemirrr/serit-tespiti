@@ -54,8 +54,13 @@ def to_ascii(text):
 
 
 @lru_cache(maxsize=4)
+def _cached_perspective(size, src):
+    return PerspectiveTransform(size, src=src)
+
+
 def _perspective(size):
-    return PerspectiveTransform(size)
+    # Anahtarda yamuk da var: use_video() videoya göre PERSPECTIVE_SRC'yi değiştirebilir
+    return _cached_perspective(size, config.PERSPECTIVE_SRC)
 
 
 def _even(n):
@@ -465,6 +470,7 @@ def _main(argv=None):
             from lane.perspective import load_frame
 
             index = args.kare or 0
+            config.use_video(args.input)
             try:
                 frame = load_frame(args.input, index)
             except (OSError, IndexError) as err:  # dosya yok, açılamıyor ya da kare yok

@@ -88,6 +88,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.kaynak:
+        config.use_video(args.kaynak)
         frame = load_frame(args.kaynak, args.kare)
     else:
         from lane import synthetic

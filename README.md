@@ -65,7 +65,15 @@ python -m lane.threshold ayar data/kesit_golge.mp4 --kare 50
 python -m lane.roi data/yol.mp4 --kare 600
 ```
 
-Hangi videoyu kullandığımız ve test kesitleri: `docs/test-videolari.md`.
+Planın üç ölçütü (doğruluk, tutarlılık, süreklilik) test kesitleri için tek tabloda
+(`outputs/degerlendirme.md`):
+
+```powershell
+python -m lane.degerlendirme data/kesit_duz.mp4 data/kesit_viraj.mp4 data/kesit_isik.mp4 data/kesit_golge.mp4 data/kesit_asinmis.mp4
+```
+
+Hangi videoyu kullandığımız ve test kesitleri: `docs/test-videolari.md`; eşik ayarı:
+`docs/esik-ayari.md`.
 
 ## İşlem hattı
 

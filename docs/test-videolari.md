@@ -21,9 +21,10 @@ yukarıdaki adlarla koyun.
 
 ## Test kesitleri
 
-Plan üç koşul istiyor: düz yol, viraj, gölge/ışık değişimi. Dördü de ana videodan
-(`yol.mp4`, 25 fps) kesildi; her biri 6 sn, 150 kare. Değerlendirmede her 10. kare
-etiketlenir: kesit başına 15 kare, toplam 60. İkimiz ikişer kesit etiketleriz.
+Teslim listesi dört koşul istiyor: gölge, ışık değişimi, aşınmış çizgi, viraj (ve düz yol
+karşılaştırma için). Dört kesit ana videodan (`yol.mp4`, 25 fps, 150 kare), aşınmış çizgi
+kesiti `zor_golge.mp4`'ten (29.97 fps, 180 kare); hepsi 6 sn. Değerlendirmede her 10. kare
+etiketlenir: toplam 4 × 15 + 18 = 78 kare.
 
 | Kesit | Aralık (`yol.mp4`) | İçerik | Hat (ilk çalıştırma) |
 |---|---|---|---|
@@ -31,6 +32,7 @@ etiketlenir: kesit başına 15 kare, toplam 60. İkimiz ikişer kesit etiketleri
 | `data/kesit_viraj.mp4` | 4–10 sn | sola hafif viraj, sağda araç | 150/150 |
 | `data/kesit_isik.mp4` | 20–26 sn | asfalttan açık renkli betona geçiş, ağaç gölgesi | 150/150 |
 | `data/kesit_golge.mp4` | 38–44 sn | ağaç gölgeleri, tekrar açık renkli beton | 150/150 |
+| `data/kesit_asinmis.mp4` | `zor_golge.mp4` 6–12 sn | soluk/aşınmış kesik çizgi, asfalt yaması sınırı | 174/180 gösterilen, 42 karede "takip" |
 
 "Geçerli" = hattın hatalı kare kontrolünden geçti; doğru olup olmadığını etiketleme
 gösterecek. Bütün videoda yalnızca 21–24 ve 39–40. saniyelerde 15–18 karede hat o karenin
@@ -45,21 +47,26 @@ python -m lane.video_io kesit data/yol.mp4 data/kesit_duz.mp4 --bas 13 --son 19
 python -m lane.video_io kesit data/yol.mp4 data/kesit_viraj.mp4 --bas 4 --son 10
 python -m lane.video_io kesit data/yol.mp4 data/kesit_isik.mp4 --bas 20 --son 26
 python -m lane.video_io kesit data/yol.mp4 data/kesit_golge.mp4 --bas 38 --son 44
+python -m lane.video_io kesit data/zor_golge.mp4 data/kesit_asinmis.mp4 --bas 6 --son 12
 ```
 
-Etiketleme panelleri ve tablosu (her 10. kare):
+Etiketleme panelleri ve tablosu (her 10. kare), sonra planın üç ölçütü tek tabloda:
 
 ```powershell
 python -m lane.debug_panel --input data/kesit_golge.mp4
+python -m lane.degerlendirme data/kesit_duz.mp4 data/kesit_viraj.mp4 data/kesit_isik.mp4 data/kesit_golge.mp4 data/kesit_asinmis.mp4
 ```
+
+`degerlendirme` etiket tablolarını `outputs/<kesit adı>/etiket/etiketler.csv`'de arar ve
+`outputs/degerlendirme.md`'ye rapora yapıştırılabilir bir tablo yazar.
 
 ### Zor videolar (kesit değil, "nerede bozuluyor" örnekleri)
 
 - `zor_golge.mp4` (challenge_video, 29.97 fps): köprü altı gölgesi (4–5 sn), koyu/açık
-  asfalt yaması sınırı, soluk kesik çizgiler. **Kamera açısı ana videodan farklı:** ana
-  video için ölçülen yamuk bu videoya oturmuyor; düz yol kuş bakışında kıvrılıyor, şerit
-  dar görünüyor. Hat bu yüzden bu videoda neredeyse hiç şerit bulamıyor; bu videoyu
-  kullanacaksak ona ayrı perspektif noktaları gerekir.
+  asfalt yaması sınırı, soluk kesik çizgiler. Kamera açısı ana videodan farklı (kaybolma
+  noktası y≈440, ana videoda ≈420); ana videonun yamuğuyla şerit karelerin yalnız %9'unda
+  gösterilebiliyordu. Kendi yamuğu ölçüldü (`config.PERSPECTIVE_BY_VIDEO`, aşağıda); bununla
+  %81. Kalan kayıplar videonun başında (0–1 sn), köprü altında (4–5 sn) ve sonunda (14–16 sn).
 - `zor_viraj.mp4` (harder_challenge_video): keskin virajlar, ormanda sert gölge, güneş
   patlaması (27–28, 33–36 sn). Hat karelerin yaklaşık yarısında bulamıyor.
 
@@ -89,3 +96,15 @@ bölgede ihmal edilebilir). Yamuk iki resmin ortalamasından çıkarıldı:
 | Ölçülen noktalar | 9–10 px | alt 639–643, üst 650–653 (%2 sapma) | UYGUN |
 
 `PERSPECTIVE_SRC = ((0.455, 0.639), (0.548, 0.639), (0.867, 1.000), (0.165, 1.000))`
+
+### zor_golge (8 Aralık)
+
+210–380. karelerdeki düz bölümde (yaklaşık 7–13. sn) sarı ve beyaz çizgi pikselleri
+toplandı, her çizgiye RANSAC ile doğru uyduruldu (en büyük sapma 4.4 px). Kaybolma noktası
+y≈440; yamuğun üst kenarı ana videodakiyle aynı derinlik oranında (kaybolma noktasından alt
+kenara uzaklığın %13'ü) seçildi:
+
+`PERSPECTIVE_BY_VIDEO["zor_golge"] = ((0.485, 0.663), (0.564, 0.663), (0.805, 1.000), (0.211, 1.000))`
+
+Dosya adı `zor_golge` ya da `kesit_asinmis` ile başlayan videolarda hat ve araçlar bu
+yamuğu kendiliğinden kullanır (`config.use_video`); diğer videolarda ana videonunki geçerli.

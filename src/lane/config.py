@@ -8,6 +8,8 @@ Kurallar
   dokunmadan önce haber verir.
 """
 
+from pathlib import Path
+
 import numpy as np
 
 # --- Video (video_io.py — Mehmet) ---------------------------------------------------
@@ -50,6 +52,18 @@ PERSPECTIVE_SRC = ((0.455, 0.639), (0.548, 0.639), (0.867, 1.000), (0.165, 1.000
 PERSPECTIVE_DST = ((0.25, 0.00), (0.75, 0.00), (0.75, 1.00), (0.25, 1.00))
 SRC_DRAW_COLOR = (255, 0, 255)  # BGR mor: yamuğu ve hedef dikdörtgeni çizerken
 
+# Kamera açısı farklı videolar için kendi yamukları. Dosya adı (uzantısız) bu adlardan
+# biriyle başlıyorsa use_video() PERSPECTIVE_SRC'yi onunla değiştirir; diğer videolarda
+# yukarıdaki ana video değeri geçerlidir.
+# zor_golge (Udacity challenge_video): 210–380. karelerdeki (7–13. sn) düz bölümde çizgi pikselleri
+# toplanıp her çizgiye RANSAC ile doğru uyduruldu (en büyük sapma 4.4 px). Kaybolma noktası
+# y≈440 (ana videoda ≈420); üst kenar ana videodakiyle aynı derinlik oranında seçildi.
+PERSPECTIVE_BY_VIDEO = {
+    "zor_golge": ((0.485, 0.663), (0.564, 0.663), (0.805, 1.000), (0.211, 1.000)),
+    "kesit_asinmis": ((0.485, 0.663), (0.564, 0.663), (0.805, 1.000), (0.211, 1.000)),
+}
+DEFAULT_PERSPECTIVE_SRC = PERSPECTIVE_SRC
+
 # --- Şerit modeli (lane_fit.py — Mehmet) --------------------------------------------
 N_WINDOWS = 9  # kayan pencere sayısı
 WINDOW_MARGIN = 0.08  # pencere yarı genişliği (kuş bakışı genişliğinin oranı)
@@ -83,6 +97,11 @@ PANEL_COLOR_ONLY = (0, 255, 0)  # BGR: birleşimde yalnız renk eşiğinden gele
 PANEL_EDGE_ONLY = (255, 128, 0)  # BGR: birleşimde yalnız kenardan gelen pikseller
 COMPARE_WIDTH = 1920  # karşılaştırma videosunun toplam genişliği (giriş + sonuç)
 
+# --- Değerlendirme (degerlendirme.py — ortak) ---------------------------------------
+# Şerit merkezi kuş bakışının alt satırında bir karede kare genişliğinin bu oranından
+# fazla kayarsa "ani sıçrama" sayılır (planın süreklilik ölçütü). 1280 px'te 25.6 px.
+EVAL_JUMP = 0.02
+
 def to_pixels(points, size):
     """Oran olarak verilen noktaları piksele çevirir.
 
@@ -91,3 +110,21 @@ def to_pixels(points, size):
     """
     w, h = size
     return (np.asarray(points, dtype=np.float32) * np.float32([w, h])).astype(np.float32)
+
+
+def perspective_for(video_path):
+    """Videonun perspektif kaynak yamuğu: PERSPECTIVE_BY_VIDEO'da adı varsa onunki,
+    yoksa ana video değeri (DEFAULT_PERSPECTIVE_SRC)."""
+    stem = Path(video_path).stem
+    for prefix, src in PERSPECTIVE_BY_VIDEO.items():
+        if stem.startswith(prefix):
+            return src
+    return DEFAULT_PERSPECTIVE_SRC
+
+
+def use_video(video_path):
+    """PERSPECTIVE_SRC'yi videoya göre ayarlar (hat ve araçlar videoyu açarken çağırır).
+    Döner: kullanılan yamuk."""
+    global PERSPECTIVE_SRC
+    PERSPECTIVE_SRC = perspective_for(video_path)
+    return PERSPECTIVE_SRC
