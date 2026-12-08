@@ -95,6 +95,8 @@ def test_kucultmede_ince_cizgi_kaybolmaz():
 
 def test_turkce_karakterler_asciiye_cevrilir():
     assert debug_panel.to_ascii("sağ şerit bulunamadı, Işık") == "sag serit bulunamadi, Isik"
+    assert debug_panel.to_ascii("şerit genişliği 246–553 px → yok") == (
+        "serit genisligi 246-553 px -> yok")
 
 
 @pytest.fixture

@@ -21,30 +21,45 @@ yukarıdaki adlarla koyun.
 
 ## Test kesitleri
 
-Plan dört koşul istiyor: düz yol, viraj, gölge/ışık değişimi, aşınmış çizgi. Kesitler
-`video_io` ile kesilir (saniye cinsinden):
+Plan üç koşul istiyor: düz yol, viraj, gölge/ışık değişimi. Dördü de ana videodan
+(`yol.mp4`, 25 fps) kesildi; her biri 6 sn, 150 kare. Değerlendirmede her 10. kare
+etiketlenir: kesit başına 15 kare, toplam 60. İkimiz ikişer kesit etiketleriz.
 
-```powershell
-python -m lane.video_io bilgi data/yol.mp4
-python -m lane.video_io kesit data/yol.mp4 data/kesit_golge.mp4 --bas 20 --son 26
-```
-
-Kesit sınırlarını bulmak için videoyu saniyede bir kare olarak dışa aktarıp bakmak en hızlısı
-(25 fps için `--adim 25`):
-
-```powershell
-python -m lane.video_io kareler data/yol.mp4 outputs/kareler --adim 25
-```
-
-| Kesit | Kaynak | Aralık | Durum |
+| Kesit | Aralık (`yol.mp4`) | İçerik | Hat (ilk çalıştırma) |
 |---|---|---|---|
-| `data/kesit_duz.mp4` | `yol.mp4` | çizgilerin en düz olduğu ~6 sn | kareler dışa aktarılınca seçilecek |
-| `data/kesit_viraj.mp4` | `yol.mp4` | virajın en belirgin olduğu ~6 sn | kareler dışa aktarılınca seçilecek |
-| `data/kesit_golge.mp4` | `yol.mp4` | açık renkli beton + ağaç gölgesi; birçok çalışmanın sorunlu bulduğu 22–26 sn çevresi | sınırlar karelere bakılarak doğrulanacak |
-| `data/kesit_asinmis.mp4` | `zor_golge.mp4` | aşınmış/kesik çizgi ve asfalt yaması olan ~6 sn | kareler dışa aktarılınca seçilecek |
+| `data/kesit_duz.mp4` | 13–19 sn | düz yol, eğrilik ≈ 0 | 150/150 karede geçerli şerit |
+| `data/kesit_viraj.mp4` | 4–10 sn | sola hafif viraj, sağda araç | 150/150 |
+| `data/kesit_isik.mp4` | 20–26 sn | asfalttan açık renkli betona geçiş, ağaç gölgesi | 150/150 |
+| `data/kesit_golge.mp4` | 38–44 sn | ağaç gölgeleri, tekrar açık renkli beton | 150/150 |
 
-Kesitler seçilince bu tablo gerçek saniyelerle güncellenir; değerlendirmede (her 10. kare
-etiketlenir) aynı kesitler kullanılır.
+"Geçerli" = hattın hatalı kare kontrolünden geçti; doğru olup olmadığını etiketleme
+gösterecek. Bütün videoda takip yalnızca 21–24 ve 39–40. saniyelerde birkaç karede
+koptu (beton geçişleri); kesitler bu yüzden o bölümleri içeriyor.
+
+Kesitleri yeniden üretmek için:
+
+```powershell
+python -m lane.video_io kesit data/yol.mp4 data/kesit_duz.mp4 --bas 13 --son 19
+python -m lane.video_io kesit data/yol.mp4 data/kesit_viraj.mp4 --bas 4 --son 10
+python -m lane.video_io kesit data/yol.mp4 data/kesit_isik.mp4 --bas 20 --son 26
+python -m lane.video_io kesit data/yol.mp4 data/kesit_golge.mp4 --bas 38 --son 44
+```
+
+Etiketleme panelleri ve tablosu (her 10. kare):
+
+```powershell
+python -m lane.debug_panel --input data/kesit_golge.mp4
+```
+
+### Zor videolar (kesit değil, "nerede bozuluyor" örnekleri)
+
+- `zor_golge.mp4` (challenge_video, 29.97 fps): köprü altı gölgesi (4–5 sn), koyu/açık
+  asfalt yaması sınırı, soluk kesik çizgiler. **Kamera açısı ana videodan farklı:** ana
+  video için ölçülen yamuk bu videoya oturmuyor; düz yol kuş bakışında kıvrılıyor, şerit
+  dar görünüyor. Hat bu yüzden bu videoda neredeyse hiç şerit bulamıyor; bu videoyu
+  kullanacaksak ona ayrı perspektif noktaları gerekir.
+- `zor_viraj.mp4` (harder_challenge_video): keskin virajlar, ormanda sert gölge, güneş
+  patlaması (27–28, 33–36 sn). Hat karelerin yaklaşık yarısında bulamıyor.
 
 ## Perspektif noktaları
 
@@ -59,3 +74,16 @@ python -m lane.perspective kontrol data/duz_yol_1.jpg
 `PERSPECTIVE_SRC` satırını yazar. `kontrol` kuş bakışında çizgilerin dikey olup olmadığını
 ve aradaki genişliğin `LANE_WIDTH` ile farkını raporlar; `lane_fit.py`'nin hatalı kare
 kontrolü bu genişliği bekler (±%25).
+
+### Sonuç (7 Aralık)
+
+`data/duz_yol_1.jpg` ve `duz_yol_2.jpg` üzerinde sol (sarı) ve sağ (beyaz) çizgiye satır
+satır doğru uyduruldu; çizgiler doğrudan en fazla 1.6 px sapıyor (lens bozulması bu
+bölgede ihmal edilebilir). Yamuk iki resmin ortalamasından çıkarıldı:
+
+| | Eğiklik (kuş bakışı) | Genişlik (beklenen 640 px) | Sonuç |
+|---|---|---|---|
+| Kaba noktalar | 38–40 px | alt 629–633, üst 695–696 (%9 sapma) | AYAR GEREK |
+| Ölçülen noktalar | 9–10 px | alt 639–643, üst 650–653 (%2 sapma) | UYGUN |
+
+`PERSPECTIVE_SRC = ((0.455, 0.639), (0.548, 0.639), (0.867, 1.000), (0.165, 1.000))`

@@ -45,7 +45,8 @@ from lane import config, roi, video_io
 from lane.perspective import PerspectiveTransform, draw_quad
 
 # cv2.putText Türkçe karakter çizemez: etiketler ASCII'ye çevrilir
-_ASCII = str.maketrans("çğıöşüÇĞİÖŞÜâîû", "cgiosuCGIOSUaiu")
+_ASCII = str.maketrans({**dict(zip("çğıöşüÇĞİÖŞÜâîû", "cgiosuCGIOSUaiu")),
+                        "–": "-", "—": "-", "→": "->", "×": "x", "±": "+-"})
 
 
 def to_ascii(text):

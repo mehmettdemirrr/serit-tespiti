@@ -39,8 +39,12 @@ ROI_DRAW_COLOR = (0, 255, 255)  # BGR sarı: panelde ROI yamuğu
 # --- Perspektif (perspective.py — Semih) --------------------------------------------
 # Kaynak: kameradaki yol yamuğu; hedef: kuş bakışındaki dikdörtgen.
 # Sıra ikisinde de: sol-üst, sağ-üst, sağ-alt, sol-alt.
-# KABA değerler (1280×720 örnek yol videosuna göre); Semih gerçek videoya göre ayarlayacak.
-PERSPECTIVE_SRC = ((0.457, 0.639), (0.543, 0.639), (0.880, 1.000), (0.159, 1.000))
+# Ana video (Udacity project_video, 1280×720) için ölçüldü: iki düz yol karesinde
+# (data/duz_yol_1.jpg, duz_yol_2.jpg) sol ve sağ çizgiye satır satır doğru uyduruldu
+# (en büyük sapma 1.6 px), yamuk iki resmin ortalamasından çıkarıldı. Kuş bakışında
+# eğiklik 9–10 px, genişlik hatası %2 (önceki kaba noktalarla 38–40 px, %9).
+# Denetlemek için: python -m lane.perspective kontrol data/duz_yol_1.jpg
+PERSPECTIVE_SRC = ((0.455, 0.639), (0.548, 0.639), (0.867, 1.000), (0.165, 1.000))
 PERSPECTIVE_DST = ((0.25, 0.00), (0.75, 0.00), (0.75, 1.00), (0.25, 1.00))
 SRC_DRAW_COLOR = (255, 0, 255)  # BGR mor: yamuğu ve hedef dikdörtgeni çizerken
 
