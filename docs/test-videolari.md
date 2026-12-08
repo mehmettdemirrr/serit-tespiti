@@ -33,8 +33,10 @@ etiketlenir: kesit başına 15 kare, toplam 60. İkimiz ikişer kesit etiketleri
 | `data/kesit_golge.mp4` | 38–44 sn | ağaç gölgeleri, tekrar açık renkli beton | 150/150 |
 
 "Geçerli" = hattın hatalı kare kontrolünden geçti; doğru olup olmadığını etiketleme
-gösterecek. Bütün videoda takip yalnızca 21–24 ve 39–40. saniyelerde birkaç karede
-koptu (beton geçişleri); kesitler bu yüzden o bölümleri içeriyor.
+gösterecek. Bütün videoda yalnızca 21–24 ve 39–40. saniyelerde 15–18 karede hat o karenin
+şeridini reddedip önceki karelerin şeridiyle devam ediyor (yöntem "takip", beton
+geçişlerinde yol eğiminin değişmesi; ayrıntı `docs/esik-ayari.md`). Kesitler bu yüzden o
+bölümleri içeriyor.
 
 Kesitleri yeniden üretmek için:
 
