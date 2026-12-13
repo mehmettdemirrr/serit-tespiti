@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from lane import synthetic, video_io
+from lane import config, pipeline, synthetic, video_io
 from lane.lane_fit import LaneFit
 from lane.pipeline import FrameResult, LanePipeline, process_video
 
@@ -85,3 +85,21 @@ def test_ozet_kare_sayisini_ve_basariyi_soyler(small_video, tmp_path):
     stats = process_video(small_video, tmp_path / "sonuc.mp4", progress=False)
     text = stats.summary()
     assert "5 kare" in text and "şerit bulunan" in text
+
+
+def test_tek_kare_komutu_videonun_kendi_yamugunu_kullanir(tmp_path, monkeypatch):
+    # zor_golge'nin kamerasıyla çekilmiş gibi yapay kare: ana videonun yamuğuyla şerit
+    # bulunmaz, videonun kendi yamuğuyla bulunur (process_video ile aynı davranış)
+    golge = config.PERSPECTIVE_BY_VIDEO["zor_golge"]
+    monkeypatch.setattr(config, "PERSPECTIVE_SRC", golge)
+    frame = synthetic.make_frame(SIZE, dashed=False).frame
+    video = tmp_path / "zor_golge_kesit.mp4"
+    with video_io.VideoWriter(video, 10, SIZE) as writer:
+        writer.write(frame)
+    monkeypatch.setattr(config, "PERSPECTIVE_SRC", config.DEFAULT_PERSPECTIVE_SRC)
+    assert not LanePipeline(SIZE).process(frame).fit.valid
+
+    result = pipeline._main([str(video), "--kare", "0", "--cikti", str(tmp_path / "d")])
+    assert result.fit.valid
+    assert config.PERSPECTIVE_SRC == golge
+    assert (tmp_path / "d" / "8_sonuc.png").exists()

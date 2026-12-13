@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lane import config, degerlendirme, roi, synthetic
+from lane import config, degerlendirme, roi, synthetic, video_io
 from lane.degerlendirme import normalize_label
 
 
@@ -39,29 +39,58 @@ def test_yapay_videoda_olcumler(video):
     assert m.width_std < 0.02 * 640
 
 
+def _pixels(x, h=360):
+    ys = np.arange(h)
+    return (np.full(h, float(x)), ys)
+
+
 def test_sicrama_ve_kayip_sayilir(video, monkeypatch):
-    # Şerit merkezi 4. karede 40 px (640'ın %6'sı) kayıyor, 7. karede şerit yok
-    centers = [320] * 4 + [360] * 3 + [None] + [200] * 12
+    # (yöntem, gösterilen merkez, karenin kendi tespitinin merkezi)
+    # 4. karede şerit 40 px (640'ın %6'sı) kayıyor, 7. karede şerit yok, 9. karede tek
+    # karelik hatalı tespit (300) reddediliyor ve önceki şeritle devam ediliyor
+    frames = ([("onceki", 320, 320)] * 4 + [("onceki", 360, 360)] * 3 + [("yok", None, None)]
+              + [("pencere", 200, 200), ("takip", 200, 300)] + [("onceki", 200, 200)] * 10)
 
     class Sahte:
         def __init__(self, size):
             self.i = 0
 
         def process(self, frame, index=None):
-            c = centers[self.i]
+            method, shown, raw = frames[self.i]
             self.i += 1
-            if c is None:
-                fit = SimpleNamespace(method="yok", left=None, right=None)
+            px = {} if raw is None else {"left_px": _pixels(raw - 160),
+                                         "right_px": _pixels(raw + 160)}
+            if shown is None:
+                fit = SimpleNamespace(method=method, left=None, right=None, **px)
             else:
-                fit = SimpleNamespace(method="onceki", left=np.array([0, 0, c - 160.0]),
-                                      right=np.array([0, 0, c + 160.0]))
+                fit = SimpleNamespace(method=method, left=np.array([0, 0, shown - 160.0]),
+                                      right=np.array([0, 0, shown + 160.0]), **px)
             return SimpleNamespace(fit=fit)
 
     monkeypatch.setattr("lane.pipeline.LanePipeline", Sahte)
     m = degerlendirme.measure_clip(video)
-    assert m.jumps == 1  # 320→360; kayıptan sonraki 200 sayılmaz
+    assert m.jumps == 1  # gösterilen: 320→360; kayıptan sonraki 200 sayılmaz
+    assert m.raw_jumps == 3  # ham: 320→360, 200→300 ve geri 300→200
     assert m.methods["yok"] == 1 and m.shown == pytest.approx(19 / 20)
+    assert len(m.widths) == 18  # "yok" ve "takip" kareleri genişliğe katılmaz
+    assert len(m.width_steps) == 15  # kayıp ve takip karelerinin iki yanı eşlenmez
     assert m.width_std == 0 and m.width_step == 0
+
+
+def test_ham_sicrama_yumusatmanin_gizledigi_kaymayi_yakalar(tmp_path):
+    # Gerçek hatla: şerit 15. karede 26 px kayıyor (640'ın %4'ü). Takipçi bunu kabul edip
+    # ortalamaya yavaşça katıyor (gösterilen şerit karede ~5 px kayar, sıçrama yok);
+    # karenin kendi tespiti ise bir karede 26 px kaymış (EVAL_JUMP 12.8 px)
+    size = (640, 360)
+    path = tmp_path / "kayma.mp4"
+    with video_io.VideoWriter(path, 10, size) as writer:
+        for i in range(30):
+            writer.write(synthetic.make_frame(size, offset=0.0 if i < 15 else 0.04,
+                                              dashed=False).frame)
+    m = degerlendirme.measure_clip(path)
+    assert m.methods["yok"] == 0 and m.methods["takip"] == 0
+    assert m.jumps == 0
+    assert m.raw_jumps == 1
 
 
 def excel_save(path, rows):
@@ -83,11 +112,12 @@ def test_etiket_sayimi_excel_kaydindan(tmp_path):
 
 def test_rapor_tablosu_ve_toplam():
     a = degerlendirme.ClipMetrics(name="kesit_a", frames=10, widths=[640.0, 650.0],
-                                  expected_width=640.0)
+                                  width_steps=[10.0], raw_jumps=2, expected_width=640.0)
     a.labels.update(dogru=3, kismen=1)
     b = degerlendirme.ClipMetrics(name="kesit_b", frames=10)
     text = degerlendirme.report([a, b])
-    assert "| kesit_a | 10 | %100 | 0 | 0 | 0 | 5.0 | 10.0 | %1 | 4 | %75 | %25 | %0 |" in text
+    assert ("| kesit_a | 10 | %100 | 0 | 0 | 2 | 0 | 5.0 | 10.0 | %1 | 4 | %75 | %25 | %0 |"
+            in text)
     assert "| kesit_b | 10 |" in text and "| – | – | – |" in text
     assert "Toplam 4 etiketli kare: doğru %75, kısmen %25, hatalı %0." in text
 
@@ -102,6 +132,19 @@ def test_komut_satiri(video, tmp_path, capsys):
     assert "| yapay | 20 | %100 |" in text and "| 2 | %50 | %0 | %50 |" in text
     assert degerlendirme._main([str(tmp_path / "yok.mp4"), "--quiet"]) == 1
     assert "Hata:" in capsys.readouterr().err
+
+
+def test_joker_karakterli_ad_betikte_acilir(tmp_path):
+    # PowerShell "data/kesit_*.mp4"yu açmadan geçirir; betik kendisi açmalı
+    for name in ("kesit_b", "kesit_a"):
+        synthetic.make_video(tmp_path / f"{name}.mp4", n_frames=3, size=(640, 360), fps=10)
+    out = tmp_path / "d.md"
+    assert degerlendirme._main([str(tmp_path / "kesit_*.mp4"), "--etiket-kok",
+                                str(tmp_path / "kok"), "--cikti", str(out), "--quiet"]) == 0
+    rows = [line for line in out.read_text(encoding="utf-8").splitlines()
+            if line.startswith("| kesit_")]
+    assert [r.split(" | ")[0] for r in rows] == ["| kesit_a", "| kesit_b"]
+    assert degerlendirme.expand_paths([tmp_path / "yok_*.mp4"]) == [tmp_path / "yok_*.mp4"]
 
 
 # --- videoya göre perspektif ----------------------------------------------------------
