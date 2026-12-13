@@ -305,11 +305,18 @@ class LabelTable:
             self._write(self.target, merged)
         if self.target == self.path and self._fallback_read:
             moved = self.path.with_name(self.MOVED_NAME)
-            os.replace(self.fallback, moved)
-            self.messages.append(
-                f"{self.FALLBACK_NAME} içindeki etiketler {self.path.name} dosyasına taşındı; "
-                f"yedek {moved.name} adıyla kenara alındı. Bundan sonra {self.path.name} "
-                "dosyasını kullanın.")
+            try:
+                os.replace(self.fallback, moved)
+                self.messages.append(
+                    f"{self.FALLBACK_NAME} içindeki etiketler {self.path.name} dosyasına taşındı; "
+                    f"yedek {moved.name} adıyla kenara alındı. Bundan sonra {self.path.name} "
+                    "dosyasını kullanın.")
+            except PermissionError:  # Windows: yedek Excel'de açık (WinError 32)
+                self.messages.append(
+                    f"Uyarı: {self.FALLBACK_NAME} içindeki etiketler {self.path.name} dosyasına "
+                    f"taşındı, ama yedek başka bir programda açık olduğu için kenara alınamadı. "
+                    f"Excel'i kapatıp {self.FALLBACK_NAME} dosyasını silin; bundan sonra "
+                    f"{self.path.name} dosyasını kullanın.")
         if self.preserved:
             self.messages.append(f"{self.preserved} karenin elle yazılmış etiketi/notu korundu.")
         return self.target

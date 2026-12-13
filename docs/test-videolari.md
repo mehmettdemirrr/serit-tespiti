@@ -26,19 +26,21 @@ karşılaştırma için). Dört kesit ana videodan (`yol.mp4`, 25 fps, 150 kare)
 kesiti `zor_golge.mp4`'ten (29.97 fps, 180 kare); hepsi 6 sn. Değerlendirmede her 10. kare
 etiketlenir: toplam 4 × 15 + 18 = 78 kare.
 
-| Kesit | Aralık (`yol.mp4`) | İçerik | Hat (ilk çalıştırma) |
-|---|---|---|---|
-| `data/kesit_duz.mp4` | 13–19 sn | düz yol, eğrilik ≈ 0 | 150/150 karede geçerli şerit |
-| `data/kesit_viraj.mp4` | 4–10 sn | sola hafif viraj, sağda araç | 150/150 |
-| `data/kesit_isik.mp4` | 20–26 sn | asfalttan açık renkli betona geçiş, ağaç gölgesi | 150/150 |
-| `data/kesit_golge.mp4` | 38–44 sn | ağaç gölgeleri, tekrar açık renkli beton | 150/150 |
-| `data/kesit_asinmis.mp4` | `zor_golge.mp4` 6–12 sn | soluk/aşınmış kesik çizgi, asfalt yaması sınırı | 174/180 gösterilen, 42 karede "takip" |
+| Kesit | Aralık | İçerik | Kendi tespiti kabul edilen | Takip | Yok |
+|---|---|---|---|---|---|
+| `data/kesit_duz.mp4` | `yol.mp4` 13–19 sn | düz yol, eğrilik ≈ 0 | 150/150 | 0 | 0 |
+| `data/kesit_viraj.mp4` | `yol.mp4` 4–10 sn | sola hafif viraj, sağda araç | 150/150 | 0 | 0 |
+| `data/kesit_isik.mp4` | `yol.mp4` 20–26 sn | asfalttan açık renkli betona geçiş, ağaç gölgesi | 138/150 | 11 | 1 |
+| `data/kesit_golge.mp4` | `yol.mp4` 38–44 sn | ağaç gölgeleri, tekrar açık renkli beton | 141/150 | 9 | 0 |
+| `data/kesit_asinmis.mp4` | `zor_golge.mp4` 6–12 sn | soluk/aşınmış kesik çizgi, asfalt yaması sınırı | 180/180 | 0 | 0 |
 
-"Geçerli" = hattın hatalı kare kontrolünden geçti; doğru olup olmadığını etiketleme
-gösterecek. Bütün videoda yalnızca 21–24 ve 39–40. saniyelerde 15–18 karede hat o karenin
-şeridini reddedip önceki karelerin şeridiyle devam ediyor (yöntem "takip", beton
-geçişlerinde yol eğiminin değişmesi; ayrıntı `docs/esik-ayari.md`). Kesitler bu yüzden o
-bölümleri içeriyor.
+Ortak eşik `WHITE_CONTRAST_MIN = 50` ile (13 Aralık). Üç durum ayrı sayılır:
+**kendi tespiti kabul edilen** kareler (pencere ya da önceki eğri çevresinde arama), **takip**
+(o karenin şeridi hatalı kare kontrolüne takılıp reddedildi, önceki karelerin şeridi
+gösterildi; hat bunları geçerli sayar ama raporda ayrı verilmeli) ve **yok** (şerit hiç
+gösterilemedi). Doğru olup olmadığını etiketleme gösterecek. Bütün `yol.mp4`'te takip
+kareleri 21–24 ve 39–40. saniyelerde toplanıyor (beton geçişlerinde yol eğiminin değişmesi;
+ayrıntı `docs/esik-ayari.md`); kesitler bu yüzden o bölümleri içeriyor.
 
 Kesitleri yeniden üretmek için:
 
@@ -66,7 +68,8 @@ python -m lane.degerlendirme data/kesit_duz.mp4 data/kesit_viraj.mp4 data/kesit_
   asfalt yaması sınırı, soluk kesik çizgiler. Kamera açısı ana videodan farklı (kaybolma
   noktası y≈440, ana videoda ≈420); ana videonun yamuğuyla şerit karelerin yalnız %9'unda
   gösterilebiliyordu. Kendi yamuğu ölçüldü (`config.PERSPECTIVE_BY_VIDEO`, aşağıda); bununla
-  %81. Kalan kayıplar videonun başında (0–1 sn), köprü altında (4–5 sn) ve sonunda (14–16 sn).
+  %86 (ortak eşik 50 ile; 60 ile %81). Kalan kayıplar videonun başında, köprü altında (4–5 sn)
+  ve sonunda.
 - `zor_viraj.mp4` (harder_challenge_video): keskin virajlar, ormanda sert gölge, güneş
   patlaması (27–28, 33–36 sn). Hat karelerin yaklaşık yarısında bulamıyor.
 

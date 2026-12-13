@@ -361,3 +361,27 @@ def test_yedek_de_okunamazsa_calisma_baslamadan_durur(small_video, tmp_path, cap
                               "--quiet"]) == 1
     assert "etiketler kaybolmasın" in capsys.readouterr().err
     assert not (out / "sonuc.mp4").exists()  # hiç kare işlenmedi
+
+
+def test_yedek_excelde_acikken_tasinamazsa_uyari_verir_hata_vermez(small_video, tmp_path,
+                                                                  monkeypatch):
+    out = tmp_path / "c"
+    path = out / "etiket" / "etiketler.csv"
+    fallback = path.with_name("etiketler_yeni.csv")
+    run_labels(small_video, out)
+    rows = read_rows(path)
+    rows[0]["etiket"] = "dogru"
+    excel_save(fallback, rows, list(rows[0]))  # yedekte etiket var, ana tablo serbest
+
+    real_replace = debug_panel.os.replace
+
+    def locked(src, dst):  # yedek Excel'de açık: taşınamaz (WinError 32)
+        if str(src).endswith("etiketler_yeni.csv"):
+            raise PermissionError(32, "The process cannot access the file")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(debug_panel.os, "replace", locked)
+    _, outputs = run_labels(small_video, out)  # hata fırlatmamalı
+    assert read_rows(path)[0]["etiket"] == "dogru"  # etiket ana tabloya geçti
+    assert fallback.exists()
+    assert any("kenara alınamadı" in m for m in outputs.messages)
