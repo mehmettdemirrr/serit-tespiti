@@ -9,9 +9,21 @@
                  önceki karelerin sonucuyla devam edilen kareler ("takip") ve şerit
                  merkezinin bir karede EVAL_JUMP'tan fazla kaydığı ani sıçramalar.
 
-Ölçümler hattın gösterdiği (yumuşatılmış) şerit üzerinden, kuş bakışının en alt satırında
-yapılır. Etiketler yorumlanırken büyük/küçük harf ve Türkçe karakter fark etmez:
-"doğru/dogru/d", "kısmen/kismen/k", "hatalı/hatali/h".
+Ölçümler kuş bakışının en alt satırında yapılır. Sıçrama iki türlü sayılır:
+    ham        : her karenin kendi tespiti (yumuşatmasız; o karede şeride atanan piksellere
+                 uydurulan eğri) bir önceki kareninkine göre. Hattın kareden kareye ne kadar
+                 kararlı bulduğunu gösterir; tek karelik hatalı bir tespit gidiş ve dönüş
+                 olarak iki sıçrama sayılır.
+    gösterilen : hattın gösterdiği (son SMOOTH_FRAMES karenin ortalaması) şerit. Takipçi
+                 MAX_JUMP'tan büyük kaymaları reddettiği için bu sayı yapısı gereği çok
+                 küçük kalır; izleyicinin gördüğünü anlatır.
+Genişlik ölçümleri hattın gösterdiği şeritten, yalnızca o karenin kendi tespitinin kabul
+edildiği karelerde yapılır: "takip" karelerinde önceki karelerin şeridi tekrarlandığından
+bunlar katılsaydı genişlik olduğundan kararlı görünürdü.
+
+Etiketler yorumlanırken büyük/küçük harf ve Türkçe karakter fark etmez:
+"doğru/dogru/d", "kısmen/kismen/k", "hatalı/hatali/h". Video adlarında * ve ? kullanılabilir
+(PowerShell bunları açmadığı için betik kendisi açar).
 
     python -m lane.degerlendirme data/kesit_*.mp4
     python -m lane.degerlendirme data/kesit_duz.mp4 --etiket-kok outputs --cikti outputs/degerlendirme.md
@@ -21,6 +33,7 @@ debug_panel'in varsayılan çıktısıyla aynıdır (python -m lane.debug_panel 
 """
 
 import argparse
+import glob
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -28,7 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lane import config, video_io
+from lane import config, lane_fit, video_io
 
 LABELS = ("dogru", "kismen", "hatali")
 _FOLD = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
@@ -51,7 +64,9 @@ class ClipMetrics:
     frames: int = 0
     methods: Counter = field(default_factory=Counter)
     widths: list = field(default_factory=list)  # kuş bakışı alt satırda şerit genişliği (px)
-    jumps: int = 0
+    width_steps: list = field(default_factory=list)  # ardışık iki kare arası genişlik farkı
+    jumps: int = 0  # gösterilen (yumuşatılmış) şeritte ani sıçrama
+    raw_jumps: int = 0  # karenin kendi (yumuşatmasız) tespitinde ani sıçrama
     expected_width: float = 0.0
     labels: Counter = field(default_factory=Counter)
     label_file: Path | None = None
@@ -69,9 +84,9 @@ class ClipMetrics:
 
     @property
     def width_step(self):
-        """İki ardışık kare arasında genişliğin ortalama mutlak değişimi (px)."""
-        return float(np.mean(np.abs(np.diff(self.widths)))) if len(self.widths) > 1 \
-            else float("nan")
+        """İki ardışık kare arasında genişliğin ortalama mutlak değişimi (px); arada
+        ölçülmeyen kare varsa o çift sayılmaz."""
+        return float(np.mean(self.width_steps)) if self.width_steps else float("nan")
 
     @property
     def width_error(self):
@@ -102,22 +117,60 @@ def measure_clip(video_path, progress=False):
     pipe = LanePipeline(info.size)
     w, h = info.size
     m = ClipMetrics(name=video_path.stem, expected_width=config.LANE_WIDTH * w)
-    prev_center = None
+    limit = config.EVAL_JUMP * w
+    prev_center = prev_raw = prev_width = None  # önceki karenin değerleri (yoksa None)
     for index, frame in tqdm(video_io.read_frames(video_path), total=info.frame_count,
                              disable=not progress, unit="kare"):
         fit = pipe.process(frame, index=index).fit
         m.frames += 1
         m.methods[fit.method] += 1
+
+        raw = raw_center(fit, h)
+        if raw is not None and prev_raw is not None and abs(raw - prev_raw) > limit:
+            m.raw_jumps += 1
+        prev_raw = raw
+
         if fit.method == "yok" or fit.left is None or fit.right is None:
-            prev_center = None  # kayıptan sonraki ilk kare sıçrama sayılmaz
+            prev_center = prev_width = None  # kayıptan sonraki ilk kare sıçrama sayılmaz
             continue
         left, right = np.polyval(fit.left, h - 1), np.polyval(fit.right, h - 1)
-        m.widths.append(float(right - left))
         center = (left + right) / 2
-        if prev_center is not None and abs(center - prev_center) > config.EVAL_JUMP * w:
+        if prev_center is not None and abs(center - prev_center) > limit:
             m.jumps += 1
         prev_center = center
+
+        if fit.method == "takip":  # önceki karelerin şeridi: tutarlılığa katılmaz
+            prev_width = None
+            continue
+        width = float(right - left)
+        m.widths.append(width)
+        if prev_width is not None:
+            m.width_steps.append(abs(width - prev_width))
+        prev_width = width
     return m
+
+
+def raw_center(fit, h):
+    """Karenin kendi tespitinin (yumuşatmasız) kuş bakışı alt satırdaki şerit merkezi:
+    o karede iki şeride atanan piksellere yeniden eğri uydurulur. Piksel azsa None."""
+    sides = []
+    for pixels in (getattr(fit, "left_px", None), getattr(fit, "right_px", None)):
+        coeffs = lane_fit.fit_polynomial(*pixels) if pixels is not None else None
+        if coeffs is None:
+            return None
+        sides.append(np.polyval(coeffs, h - 1))
+    return float(sum(sides) / 2)
+
+
+def expand_paths(paths):
+    """Joker karakterli (*, ?, [) adları dosyalara açar; eşleşme yoksa adı olduğu gibi
+    bırakır (hata mesajı o adla verilir). PowerShell ve cmd bunları kendisi açmaz."""
+    out = []
+    for path in paths:
+        text = str(path)
+        matches = sorted(glob.glob(text)) if any(c in text for c in "*?[") else []
+        out += [Path(p) for p in matches] or [Path(path)]
+    return out
 
 
 def read_label_counts(path):
@@ -148,14 +201,16 @@ def _px(x):
 def report(metrics):
     """Ölçümleri Markdown tablosu olarak döner (rapora yapıştırılabilir)."""
     lines = [
-        "| Kesit | Kare | Şerit gösterilen | Yok | Takip | Sıçrama | Genişlik std (px) | "
-        "Kareler arası Δ (px) | Beklenenden sapma | Etiketli | Doğru | Kısmen | Hatalı |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Kesit | Kare | Şerit gösterilen | Yok | Takip | Sıçrama (ham) | Sıçrama (gösterilen) | "
+        "Genişlik std (px) | Kareler arası Δ (px) | Beklenenden sapma | Etiketli | Doğru | "
+        "Kısmen | Hatalı |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for m in metrics:
         lines.append(
             f"| {m.name} | {m.frames} | {_pct(m.shown)} | {m.methods['yok']} | "
-            f"{m.methods['takip']} | {m.jumps} | {_px(m.width_std)} | {_px(m.width_step)} | "
+            f"{m.methods['takip']} | {m.raw_jumps} | {m.jumps} | {_px(m.width_std)} | "
+            f"{_px(m.width_step)} | "
             f"{_pct(m.width_error)} | {m.labelled} | {_pct(m.label_ratio('dogru'))} | "
             f"{_pct(m.label_ratio('kismen'))} | {_pct(m.label_ratio('hatali'))} |")
     total = Counter()
@@ -179,7 +234,7 @@ def _main(argv=None):
     args = parser.parse_args(argv)
 
     metrics, warnings = [], []
-    for video in args.videolar:
+    for video in expand_paths(args.videolar):
         try:
             m = measure_clip(video, progress=not args.quiet)
         except OSError as err:
