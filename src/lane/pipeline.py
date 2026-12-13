@@ -142,14 +142,16 @@ def save_intermediates(result, out_dir):
     return [video_io.save_image(out_dir / f"{name}.png", img) for name, img in images.items()]
 
 
-if __name__ == "__main__":
+def _main(argv=None):
+    """Tek kare denemesi; işlenen karenin FrameResult'ını döner."""
     parser = argparse.ArgumentParser(prog="python -m lane.pipeline")
     parser.add_argument("video", type=Path, nargs="?", help="yoksa yapay kare kullanılır")
     parser.add_argument("--kare", type=int, default=0, help="işlenecek kare numarası")
     parser.add_argument("--cikti", type=Path, default=Path("outputs/deneme"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.video:
+        config.use_video(args.video)  # process_video ile aynı perspektif yamuğu
         frame = video_io.read_frame(args.video, args.kare)
     else:
         from lane import synthetic
@@ -160,3 +162,8 @@ if __name__ == "__main__":
     save_intermediates(result, args.cikti)
     print(f"Şerit {'bulundu' if result.fit.valid else 'bulunamadı'} "
           f"({result.fit.method}); ara çıktılar: {args.cikti}")
+    return result
+
+
+if __name__ == "__main__":
+    _main()
