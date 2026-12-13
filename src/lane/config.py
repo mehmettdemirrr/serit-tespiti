@@ -21,9 +21,9 @@ BLUR_KERNEL = 5  # Gauss bulanıklığı çekirdek boyu (tek sayı)
 LINE_KERNEL_WIDTH = 0.08  # en geniş çizgi kesiti (kare genişliğinin oranı); top-hat ve
 #                           çift kenar araması bu genişlikte yapılır
 WHITE_L_MIN = 100  # HLS L: beyaz çizgi en az bu kadar parlak (gölgede ~100'e iner)
-# Ana videonun kesitlerinde ayarlandı (docs/esik-ayari.md): 30'da açık renkli betonun dokusu
-# çizgi sayılıyordu (beton gürültüsünün ortancası 36, çizgilerinki 63–83).
-WHITE_CONTRAST_MIN = 60  # HLS L: çizgi çevresindeki zeminden en az bu kadar parlak
+# Beş test kesitinin hepsinde ortak seçildi (docs/esik-ayari.md): 30'da açık renkli betonun
+# dokusu çizgi sayılıyor, 60'ta aşınmış çizgi kayboluyordu; 50 ikisini de karşılıyor.
+WHITE_CONTRAST_MIN = 50  # HLS L: çizgi çevresindeki zeminden en az bu kadar parlak
 YELLOW_B_MIN = 150  # LAB b (128 = nötr): sarı çizgi en az bu kadar sarı (zemin ≤ 144, çizgi ≈ 162–175)
 YELLOW_CONTRAST_MIN = 12  # LAB b: çizgi çevresindeki zeminden en az bu kadar sarı
 EDGE_METHOD = "sobel"  # "sobel" ya da "canny"
