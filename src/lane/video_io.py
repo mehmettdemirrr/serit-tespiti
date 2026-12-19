@@ -5,6 +5,7 @@ Sözleşme
     read_frames(path, start=0, end=None, step=1)  -> (kare_no, BGR kare) üreteci
     read_frame(path, index)                       -> tek BGR kare
     VideoWriter(path, fps, size)                  -> .write(frame); `with` ile kullanılır
+                                                     (codec, api, params: OpenCV arka ucu ve ayarları)
     export_frames(path, out_dir, ...)             -> yazılan PNG dosyalarının listesi
     cut_clip(src, dst, start_s, end_s)            -> yazılan kare sayısı (test kesitleri için)
 
@@ -91,13 +92,14 @@ def read_frame(path, index):
 
 
 class VideoWriter:
-    def __init__(self, path, fps, size, codec=config.VIDEO_CODEC):
+    def __init__(self, path, fps, size, codec=config.VIDEO_CODEC, api=cv2.CAP_ANY, params=()):
+        """api: OpenCV arka ucu (ör. cv2.CAP_MSMF); params: [cv2.VIDEOWRITER_PROP_*, değer, ...]."""
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.size = tuple(size)
         self.count = 0
         fourcc = cv2.VideoWriter.fourcc(*codec)
-        self._writer = cv2.VideoWriter(str(self.path), fourcc, fps, self.size)
+        self._writer = cv2.VideoWriter(str(self.path), api, fourcc, fps, self.size, list(params))
         if not self._writer.isOpened():
             raise IOError(f"Video yazılamıyor: {self.path} (codec {codec})")
 

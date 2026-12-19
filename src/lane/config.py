@@ -8,6 +8,10 @@ Kurallar
   dokunmadan önce haber verir.
 """
 
+import json
+import math
+import os
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -63,6 +67,10 @@ PERSPECTIVE_BY_VIDEO = {
     "kesit_asinmis": ((0.485, 0.663), (0.564, 0.663), (0.805, 1.000), (0.211, 1.000)),
 }
 DEFAULT_PERSPECTIVE_SRC = PERSPECTIVE_SRC
+# Web arayüzünde (python -m lane.web) bir video için kaydedilen yamuk, videonun klasöründeki bu
+# dosyada durur: {"video.mp4": [[x, y] × 4]}. Kayıt PERSPECTIVE_BY_VIDEO'dan önce gelir; komut
+# satırı araçları da use_video() üzerinden aynı noktaları kullanır.
+PERSPECTIVE_FILE = "perspektifler.json"
 
 # --- Şerit modeli (lane_fit.py — Mehmet) --------------------------------------------
 N_WINDOWS = 9  # kayan pencere sayısı
@@ -113,13 +121,83 @@ def to_pixels(points, size):
 
 
 def perspective_for(video_path):
-    """Videonun perspektif kaynak yamuğu: PERSPECTIVE_BY_VIDEO'da adı varsa onunki,
-    yoksa ana video değeri (DEFAULT_PERSPECTIVE_SRC)."""
-    stem = Path(video_path).stem
+    """Videonun perspektif kaynak yamuğu: arayüzde kaydedilen (PERSPECTIVE_FILE), yoksa
+    PERSPECTIVE_BY_VIDEO'daki, o da yoksa ana video değeri (DEFAULT_PERSPECTIVE_SRC)."""
+    return perspective_source(video_path)[0]
+
+
+def perspective_source(video_path):
+    """(yamuk, kaynak) döner; kaynak "kayitli" (arayüzde kaydedilen), "ayar"
+    (PERSPECTIVE_BY_VIDEO) ya da "varsayilan"."""
+    path = Path(video_path)
+    saved = saved_perspectives(path.parent).get(path.name)
+    if saved is not None:
+        return saved, "kayitli"
     for prefix, src in PERSPECTIVE_BY_VIDEO.items():
-        if stem.startswith(prefix):
-            return src
-    return DEFAULT_PERSPECTIVE_SRC
+        if path.stem.startswith(prefix):
+            return src, "ayar"
+    return DEFAULT_PERSPECTIVE_SRC, "varsayilan"
+
+
+def check_quad(points):
+    """Yamuğu denetler (oranlar; sıra: sol-üst, sağ-üst, sağ-alt, sol-alt), tuple döner."""
+    try:
+        quad = tuple((float(x), float(y)) for x, y in points)
+    except (TypeError, ValueError):
+        raise ValueError("Yamuk dört (x, y) sayı çiftinden oluşmalı") from None
+    if len(quad) != 4 or not all(math.isfinite(v) for point in quad for v in point):
+        raise ValueError("Yamuk dört (x, y) sayı çiftinden oluşmalı")
+    if not all(0 <= y <= 1 and -1 <= x <= 2 for x, y in quad):
+        raise ValueError("Noktalar karenin içinde olmalı (y 0–1 arası)")
+    lt, rt, rb, lb = quad
+    if not (lt[0] < rt[0] and lb[0] < rb[0]):
+        raise ValueError("Sol çizgideki noktalar sağ çizgidekilerin solunda olmalı")
+    if not (lt[1] < lb[1] and rt[1] < rb[1]):
+        raise ValueError("Üstteki iki nokta alttakilerden yukarıda olmalı")
+    return quad
+
+
+def saved_perspectives(folder):
+    """folder/PERSPECTIVE_FILE'daki yamuklar: {video dosya adı: yamuk}. Dosya yoksa {};
+    bozuksa ya da bir kayıt geçersizse uyarı verilir ve o kısım yok sayılır."""
+    path = Path(folder) / PERSPECTIVE_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        warnings.warn(f"{path} okunamadı, kaydedilen perspektifler kullanılmıyor: {exc}")
+        return {}
+    quads = {}
+    for name, points in (data.items() if isinstance(data, dict) else []):
+        try:
+            quads[name] = check_quad(points)
+        except ValueError as exc:
+            warnings.warn(f"{path}: {name} için kaydedilen yamuk geçersiz ({exc})")
+    return quads
+
+
+def save_perspective(video_path, points):
+    """Videonun yamuğunu PERSPECTIVE_FILE'a yazar; points None ise kaydı siler.
+    Döner: yazılan yamuk (3 basamağa yuvarlanmış) ya da None."""
+    path = Path(video_path)
+    file = path.parent / PERSPECTIVE_FILE
+    data = {name: [list(p) for p in quad] for name, quad in saved_perspectives(path.parent).items()}
+    quad = None
+    if points is None:
+        data.pop(path.name, None)
+    else:
+        quad = tuple((round(x, 3), round(y, 3)) for x, y in check_quad(points))
+        data[path.name] = [list(p) for p in quad]
+    if not data:
+        file.unlink(missing_ok=True)
+        return quad
+    tmp = file.with_name(file.name + ".tmp")
+    lines = [f"  {json.dumps(name, ensure_ascii=False)}: {json.dumps(quad)}"  # video başına bir satır
+             for name, quad in sorted(data.items())]
+    tmp.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
+    os.replace(tmp, file)  # yarım yazılmış dosya kalmasın
+    return quad
 
 
 def use_video(video_path):
