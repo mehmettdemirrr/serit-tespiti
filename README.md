@@ -14,6 +14,34 @@ py -3.11 -m venv .venv
 pip install -r requirements.txt
 ```
 
+## Web arayüzü
+
+Kod yazmadan denemek için proje klasöründeki `arayuz.bat`'a çift tıklayın (ya da
+`python -m lane.web`). Tarayıcıda `http://127.0.0.1:8000` açılır:
+
+- Soldaki listede `data/` klasöründeki videolar var. **Video yükle** düğmesiyle ya da
+  sürükleyip bırakarak başka bir video eklenebilir; dosya `data/`'ya kopyalanır.
+- **Çalıştır** videoyu işler. İşlerken son kare canlı gösterilir; istenirse yalnız bir
+  bölümü (başlangıç/bitiş saniyesi) işlenir, iş yarıda durdurulabilir.
+- Bitince sonuç, 8 panel ve karşılaştırma videoları sayfada oynatılır (kare kare ilerleme,
+  yavaş oynatma); şeridin kaç karede bulunduğu, takip edildiği ve kaybolduğu gösterilir.
+- Sonuçlar `outputs/web/<video adı>/` altına yazılır (`ozet.json` + videolar). Windows'ta
+  videolar H.264 olarak hızlı yazılır ama büyüktür (50 sn'lik video için ~500 MB);
+  başka sistemlerde VP8 (`.webm`) kullanılır.
+
+Perspektif noktaları kameraya özgüdür: başka bir kamerayla çekilmiş videoda şerit
+bulunamayabilir. Video seçiliyken **Perspektifi ayarla**'ya basın:
+
+1. Kaydırıcıyla yolun düz olduğu bir kare seçin.
+2. Mor dört noktayı iki şerit çizgisinin üzerine sürükleyin (üstteki ikisi uzakta, alttaki
+   ikisi aracın önünde). Tıklanan nokta ok tuşlarıyla 1 piksel kayar.
+3. Yandaki kuş bakışında çizgiler mor kılavuzların üzerinde dik durmalı; sayfa eğikliği ve
+   genişlik hatasını ölçüp "UYGUN" ya da "AYAR GEREK" der.
+4. **Kaydet**. Noktalar `data/perspektifler.json`'a yazılır; hem arayüz hem komut satırı
+   araçları (`main.py`, `debug_panel`, `degerlendirme` …) o video için bunları kullanır.
+   Kayıt `config.py`'deki `PERSPECTIVE_BY_VIDEO`'dan önce gelir; "Kayıtlı noktaları sil" eski
+   haline döndürür.
+
 ## Çalıştırma
 
 ```powershell
@@ -86,6 +114,7 @@ Hangi videoyu kullandığımız ve test kesitleri: `docs/test-videolari.md`; eş
 | 5 | Şerit modeli (kayan pencere + polyfit) | `lane_fit.py` | Mehmet |
 | 6 | Geri çizme | `overlay.py` | Mehmet |
 | 7 | 8 panelli çıktı, karşılaştırma videosu | `debug_panel.py` | Semih |
+| — | Web arayüzü | `web.py`, `arayuz/index.html` | Mehmet |
 | — | Ayarlar | `config.py` | Ortak |
 
 ## Klasör yapısı
@@ -99,6 +128,7 @@ serit-tespiti/
 ├── outputs/       # sonuç videoları ve ara kareler (git'e eklenmez)
 ├── report/
 ├── main.py
+├── arayuz.bat     # web arayüzünü açar (çift tıklayın)
 └── requirements.txt
 ```
 

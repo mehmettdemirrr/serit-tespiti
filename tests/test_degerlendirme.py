@@ -150,13 +150,14 @@ def test_joker_karakterli_ad_betikte_acilir(tmp_path):
 # --- videoya göre perspektif ----------------------------------------------------------
 
 
-def test_videoya_gore_perspektif_secilir():
-    assert config.perspective_for("data/yol.mp4") == config.DEFAULT_PERSPECTIVE_SRC
+def test_videoya_gore_perspektif_secilir(tmp_path):
+    # tmp_path: gerçek data/ klasöründe arayüzde kaydedilmiş bir yamuk sonucu değiştirmesin
+    assert config.perspective_for(tmp_path / "yol.mp4") == config.DEFAULT_PERSPECTIVE_SRC
     golge = config.PERSPECTIVE_BY_VIDEO["zor_golge"]
-    assert config.perspective_for("data/zor_golge.mp4") == golge
-    assert config.perspective_for("data/kesit_asinmis.mp4") == golge
-    assert config.use_video("C:/x/zor_golge.mp4") == golge and config.PERSPECTIVE_SRC == golge
-    config.use_video("data/kesit_duz.mp4")
+    assert config.perspective_for(tmp_path / "zor_golge.mp4") == golge
+    assert config.perspective_for(tmp_path / "kesit_asinmis.mp4") == golge
+    assert config.use_video(tmp_path / "zor_golge.mp4") == golge and config.PERSPECTIVE_SRC == golge
+    config.use_video(tmp_path / "kesit_duz.mp4")
     assert config.PERSPECTIVE_SRC == config.DEFAULT_PERSPECTIVE_SRC
 
 
